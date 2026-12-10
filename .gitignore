@@ -1,0 +1,20 @@
+# secrets
+.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# built from shim/fixedclock.c on first use
+shim/*.so
+
+# game logs, saves and training data (large; kept locally)
+runs/
+datasets/
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+*.swp
