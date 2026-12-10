@@ -166,10 +166,13 @@ def main():
     ap.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float32"])
     ap.add_argument("--no-grad-ckpt", action="store_true")
     ap.add_argument("--no-save", action="store_true", help="timing run: write metrics only")
+    ap.add_argument("--bench", type=int, default=0, help="speed test: N steps, no evals or saving, one BENCH line")
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--seed", type=int, default=7)
     args = ap.parse_args()
     assert args.batch % args.micro == 0, "--batch must be a multiple of --micro"
+    if args.bench:
+        args.max_steps, args.eval_every, args.no_save = args.bench, 0, True
     accum = args.batch // args.micro
     device = "cuda" if torch.cuda.is_available() else "cpu"
     dtype = getattr(torch, args.dtype)
@@ -254,7 +257,7 @@ def main():
             model.save_pretrained(os.path.join(args.out, "adapter-best"))
         return r
 
-    if step == 0:
+    if step == 0 and not args.bench:
         run_eval(val_sub)
     model.train()
     tokens_seen, t_start, done = 0, time.time(), step
@@ -280,6 +283,9 @@ def main():
             opt.step()
             opt.zero_grad(set_to_none=True)
             step += 1
+            if args.bench and step == 2:  # time from here: the first steps include warm-up
+                torch.cuda.synchronize() if device == "cuda" else None
+                t_bench, tok_bench = time.time(), tokens_seen
             if step % 10 == 0 or step == total:
                 el = time.time() - t_start
                 sps = el / (step - done)
@@ -297,6 +303,15 @@ def main():
             if step >= total:
                 break
 
+    if args.bench:
+        torch.cuda.synchronize() if device == "cuda" else None
+        el = time.time() - t_bench
+        peak = torch.cuda.max_memory_allocated() / 2**30 if device == "cuda" else 0
+        r = {"micro": args.micro, "grad_ckpt": not args.no_grad_ckpt, "lora_dropout": args.lora_dropout,
+             "s_per_step": round(el / (step - 2), 2), "tok_per_s": round((tokens_seen - tok_bench) / el),
+             "epoch_hours": round(steps_per_epoch * el / (step - 2) / 3600, 2), "peak_gib": round(peak, 1)}
+        log("BENCH " + json.dumps(r))
+        return
     final = run_eval(val, final=True)
     if not args.no_save:
         model.save_pretrained(os.path.join(args.out, "adapter"))

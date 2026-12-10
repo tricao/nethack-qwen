@@ -64,3 +64,24 @@ stall_min = 60
 outputs = ["models/nethack-qwen/1.0.0", "runs/gpu/{session}"]
 packages = ["models/nethack-qwen/1.0.0"]
 verify = ["gpu/ollama_create.sh models/nethack-qwen/1.0.0 nethack-qwen:1.0.0"]
+
+[jobs.bench]
+about = "speed of training configurations (8 timed steps each), to pick the fastest that fits"
+gpu_names = ["H100_SXM", "H100_PCIE", "H100_NVL", "A100_SXM4", "A100_PCIE"]
+min_vram_gb = 80
+workdir = "."
+cmd = '''
+set -uo pipefail
+b() { "$TRAIN_PY" gpu/train.py --data datasets/sft/1.0.0 --out "runs/gpu/$VASTGPU_SESSION/bench" --limit 1000 --bench 8 "$@" 2>&1 \
+        | grep -E 'BENCH|Error|error:' || echo "BENCH failed: $*"; }
+b --micro 8 --lora-dropout 0.05                    # current settings
+b --micro 8 --lora-dropout 0
+b --micro 16 --lora-dropout 0
+b --micro 4 --lora-dropout 0 --no-grad-ckpt
+b --micro 8 --lora-dropout 0 --no-grad-ckpt
+echo "bench: done"
+'''
+expected_hours = 0.4
+max_hours = 1
+stall_min = 20
+outputs = ["runs/gpu/{session}"]
