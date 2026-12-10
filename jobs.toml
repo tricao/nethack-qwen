@@ -44,21 +44,21 @@ stall_min = 30
 outputs = ["runs/gpu/{session}"]
 
 [jobs.train]
-about = "LoRA fine-tune Qwen3-4B-Instruct-2507 (2 epochs), then merge + GGUF Q4_K_M for Ollama"
+about = "LoRA fine-tune Qwen3-4B-Instruct-2507 (1.6 epochs: what fits the session), then merge + GGUF Q4_K_M for Ollama"
 gpu_names = ["H100_SXM", "H100_PCIE", "H100_NVL", "A100_SXM4", "A100_PCIE"]
 min_vram_gb = 80
 workdir = "."
 cmd = '''
 set -euo pipefail
-"$TRAIN_PY" gpu/train.py --data datasets/sft/1.0.0 --out models/nethack-qwen/1.0.0 --micro 2 --no-grad-ckpt
+"$TRAIN_PY" gpu/train.py --data datasets/sft/1.0.0 --out models/nethack-qwen/1.0.0 --micro 2 --no-grad-ckpt --epochs 1.6 --eval-every 400 --eval-examples 500
 gpu/export.sh models/nethack-qwen/1.0.0 adapter
 '''
 resume_cmd = '''
 set -euo pipefail
-"$TRAIN_PY" gpu/train.py --data datasets/sft/1.0.0 --out models/nethack-qwen/1.0.0 --micro 2 --no-grad-ckpt --resume
+"$TRAIN_PY" gpu/train.py --data datasets/sft/1.0.0 --out models/nethack-qwen/1.0.0 --micro 2 --no-grad-ckpt --epochs 1.6 --eval-every 400 --eval-examples 500 --resume
 gpu/export.sh models/nethack-qwen/1.0.0 adapter
 '''
-expected_hours = 7.1           # A100, measured by the bench job: 9.9 s/step x 2402 steps + evals + export
+expected_hours = 6.8           # A100, measured by the bench job: 11.8 s/step x 1922 steps (1.6 epochs) + evals + export
 max_hours = 8
 stall_min = 60
 outputs = ["models/nethack-qwen/1.0.0", "runs/gpu/{session}"]
