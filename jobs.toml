@@ -85,3 +85,28 @@ expected_hours = 0.4
 max_hours = 1
 stall_min = 20
 outputs = ["runs/gpu/{session}"]
+
+[jobs.exporttest]
+about = "export the timing run's adapter to GGUF and read it back (after the timing job)"
+gpu_names = ["H100_SXM", "H100_PCIE", "H100_NVL", "A100_SXM4", "A100_PCIE"]
+min_vram_gb = 80
+workdir = "."
+cmd = '''
+set -euo pipefail
+out="runs/gpu/$VASTGPU_SESSION/timing"
+gpu/export.sh "$out" adapter
+"$CONVERT_PY" - "$out/nethack-qwen-q4_k_m.gguf" <<'PY'
+import sys; sys.path.insert(0, __import__("os").environ["LLAMA_CPP_DIR"] + "/gguf-py")
+import gguf
+r = gguf.GGUFReader(sys.argv[1])
+assert len(r.tensors) > 100, len(r.tensors)
+print(f"exporttest: GGUF reads back: {len(r.tensors)} tensors, {len(r.fields)} metadata fields")
+PY
+du -h "$out/nethack-qwen-q4_k_m.gguf"
+rm -f "$out/nethack-qwen-q4_k_m.gguf"
+echo "exporttest: PASS"
+'''
+expected_hours = 0.3
+max_hours = 1
+stall_min = 20
+outputs = ["runs/gpu/{session}"]
