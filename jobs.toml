@@ -50,15 +50,15 @@ min_vram_gb = 80
 workdir = "."
 cmd = '''
 set -euo pipefail
-"$TRAIN_PY" gpu/train.py --data datasets/sft/1.0.0 --out models/nethack-qwen/1.0.0
+"$TRAIN_PY" gpu/train.py --data datasets/sft/1.0.0 --out models/nethack-qwen/1.0.0 --micro 2 --no-grad-ckpt
 gpu/export.sh models/nethack-qwen/1.0.0 adapter
 '''
 resume_cmd = '''
 set -euo pipefail
-"$TRAIN_PY" gpu/train.py --data datasets/sft/1.0.0 --out models/nethack-qwen/1.0.0 --resume
+"$TRAIN_PY" gpu/train.py --data datasets/sft/1.0.0 --out models/nethack-qwen/1.0.0 --micro 2 --no-grad-ckpt --resume
 gpu/export.sh models/nethack-qwen/1.0.0 adapter
 '''
-expected_hours = 7.0           # A100 estimate for 2 epochs until the timing job measures it; use fewer epochs if slower
+expected_hours = 7.1           # A100, measured by the bench job: 9.9 s/step x 2402 steps + evals + export
 max_hours = 8
 stall_min = 60
 outputs = ["models/nethack-qwen/1.0.0", "runs/gpu/{session}"]
