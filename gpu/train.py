@@ -33,6 +33,8 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 BASE = "Qwen/Qwen3-4B-Instruct-2507"
 BASE_REVISION = "cdbee75f17c01a7cc42f958dc650907174af0554"
+# use_kernels=False everywhere: transformers 5 otherwise downloads and swaps in "hub kernels" (liger, rotary,
+# activation) at load time: unpinned code, and the step-0 eval hung inside them on the A100.
 LORA_TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]  # not lm_head: it is tied to the embedding
 
 
@@ -206,7 +208,7 @@ def main():
         total = min(total, args.max_steps)
     warmup = max(1, int(total * args.warmup))
 
-    model = AutoModelForCausalLM.from_pretrained(args.base, revision=args.revision, dtype=dtype).to(device)
+    model = AutoModelForCausalLM.from_pretrained(args.base, revision=args.revision, dtype=dtype, use_kernels=False).to(device)
     model.config.use_cache = False
     if not args.no_grad_ckpt:
         model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})

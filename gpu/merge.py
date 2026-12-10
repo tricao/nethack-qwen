@@ -25,7 +25,7 @@ def main():
     ap.add_argument("--revision", default=BASE_REVISION)
     ap.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float32"])
     args = ap.parse_args()
-    model = AutoModelForCausalLM.from_pretrained(args.base, revision=args.revision, dtype=getattr(torch, args.dtype))
+    model = AutoModelForCausalLM.from_pretrained(args.base, revision=args.revision, dtype=getattr(torch, args.dtype), use_kernels=False)
     model = PeftModel.from_pretrained(model, args.adapter).merge_and_unload()
     model.save_pretrained(args.out)
     # Copy the base model's own config and tokenizer files over what transformers 5 saved: it writes them in

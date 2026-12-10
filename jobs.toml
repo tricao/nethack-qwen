@@ -74,11 +74,13 @@ cmd = '''
 set -uo pipefail
 b() { "$TRAIN_PY" gpu/train.py --data datasets/sft/1.0.0 --out "runs/gpu/$VASTGPU_SESSION/bench" --limit 1000 --bench 8 "$@" 2>&1 \
         | grep -E 'BENCH|Error|error:' || echo "BENCH failed: $*"; }
-b --micro 8                                       # (all: no attention mask, LoRA dropout 0)
-b --micro 16
-b --micro 2 --no-grad-ckpt
-b --micro 4 --no-grad-ckpt
-b --micro 8 --no-grad-ckpt
+echo "bench: end-to-end with evals (the path that hung with hub kernels)"
+timeout 600 "$TRAIN_PY" gpu/train.py --data datasets/sft/1.0.0 --out "runs/gpu/$VASTGPU_SESSION/bench-e2e" --limit 400 \
+  --max-steps 3 --micro 2 --no-grad-ckpt --no-save --eval-examples 64 2>&1 | grep -E '^\[|Error' || echo "bench: e2e FAILED"
+b --micro 2 --no-grad-ckpt                         # (all: no attention mask, LoRA dropout 0, no hub kernels)
+b --micro 3 --no-grad-ckpt
+b --micro 1 --no-grad-ckpt
+b --micro 8
 echo "bench: done"
 '''
 expected_hours = 0.4

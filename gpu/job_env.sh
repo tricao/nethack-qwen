@@ -8,3 +8,4 @@ export LLAMA_CPP_DIR="$VASTGPU_BOX_ROOT/llama.cpp"
 export EXPORT_WORK="$VASTGPU_BOX_ROOT/export-tmp"              # ~16 GB of intermediates, on the instance disk
 export PYTHONUNBUFFERED=1
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True                  # sequences vary in length: less fragmentation
+export USE_HUB_KERNELS=NO                                                 # never download kernels from the hub (see train.py)
