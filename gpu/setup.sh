@@ -14,7 +14,7 @@ if [[ -z "${VASTGPU_BOX_NO_TMUX:-}" ]]; then   # skipped in vastgpu's mock mode
   echo "setup: apt packages"
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  apt-get install -y -qq --no-install-recommends git curl ca-certificates build-essential cmake > /dev/null
+  apt-get install -y -qq --no-install-recommends git curl ca-certificates build-essential cmake python3.12-dev > /dev/null   # Python.h: triton (inside torch) compiles a helper on the first training step
 fi
 
 if ! command -v uv >/dev/null || [[ "$(uv --version | cut -d' ' -f2)" != "$UV_VERSION" ]]; then
