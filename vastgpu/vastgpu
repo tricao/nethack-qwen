@@ -1,0 +1,1191 @@
+#!/usr/bin/env bash
+# vastgpu: rent a Vast.ai GPU box for a git project, run jobs on it, bring the results back,
+# and make sure it never keeps billing. Project-neutral: everything about the project comes
+# from its config (see README.md beside this script).
+#
+#   vastgpu [--config FILE] [--repo DIR] <command> [options]
+#
+# Commands, in session order:
+#   offers    search matching offers (read-only)
+#   up        rent one instance for a session                        [--execute]
+#   push      send the repo at one commit as a git bundle            [--execute]
+#   upload    send listed local directories ([upload].path_re), hash-checked [--execute]
+#   setup     run the project's setup script on the box as a job     [--execute]
+#   run JOB   run a job from the jobs file in tmux                   [--execute]
+#   status    instance state, job heartbeat and log tail, cost (read-only)
+#   pull      bring outputs back and verify every hash                [--execute]
+#   journal   append the pulled journal lines to the project's log    [--execute]
+#   down      destroy the instance and verify it is gone              [--execute]
+#   guard     dead-man and budget watchdog, run on your machine       [--execute]
+#   list      every instance on the account, and open local sessions (read-only)
+#   whoami    account credit (read-only)
+#
+# Config: --config, else $VASTGPU_CONFIG, else vastgpu.toml at the repo root. The jobs file
+# is [project].jobs (default jobs.toml), relative to the config file.
+#
+# Every command that spends money or changes anything prints its plan and does nothing
+# unless --execute is given. The API key is read from the environment variable named in
+# [auth].api_key_env and handed only to the pinned vastai CLI's environment (as
+# VAST_API_KEY): never on a command line, never to disk, never to the box, never printed.
+# Fields of Vast responses that look like credentials (instance_api_key, jupyter_token, ...)
+# are dropped first.
+#
+# Mock mode (--mock, or VASTGPU_MOCK=1) answers every Vast call from the hand-written
+# fixtures in testdata/ and runs every box script locally, against a scratch directory
+# standing in for the box's /workspace. Nothing leaves the machine. tests/ uses it.
+#
+# Written for bash 3.2 (macOS /bin/bash) with jq, awk, git, ssh, scp, rsync and uv's uvx.
+set -euo pipefail
+# Never trace: under `bash -x` the API key would reach the trace (the key checks and the
+# redaction below expand it). To debug, use --mock or trace with the key unset.
+{ set +x; } 2>/dev/null
+
+TOOL="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROG="${VASTGPU_PROG:-vastgpu}"   # how users invoke it (a project wrapper sets this), for messages
+EXIT_WOULD=3             # guard --once: would destroy
+EXIT_DESTROYED=4         # guard: destroyed
+SECRET_RE='api_?key|token|password|secret|login'
+SESSION_RE='^gpu-[0-9]{8}T[0-9]{6}-[0-9a-f]{8}$'
+JOB_RE='^[a-z0-9][a-z0-9-]*$'
+CMD=""
+
+die() { echo "$PROG ${CMD:-}: $*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null 2>&1 || die "$1 not found"; }
+
+# ----------------------------------------------------------------------------- TOML subset
+# A small, strict reader for the TOML the config and jobs files use: [table] headers; key = value with
+# "basic" or 'literal' strings, '''multi-line literal''' strings, numbers, booleans, arrays
+# (one or several lines, comments allowed) and inline tables of strings. Anything else is an
+# error. Output: one flat JSON object, {"<table>.<key>": <value>}.
+TOML_AWK='
+function fail(m) { printf "%s:%d: %s\n", FILENAME, FNR, m > "/dev/stderr"; bad = 1; exit 1 }
+function jstr(s,   o, i, c) {
+  o = ""
+  for (i = 1; i <= length(s); i++) {
+    c = substr(s, i, 1)
+    if (c == "\\") o = o "\\\\"
+    else if (c == "\"") o = o "\\\""
+    else if (c == "\n") o = o "\\n"
+    else if (c == "\t") o = o "\\t"
+    else if (c == "\r") o = o "\\r"
+    else o = o c
+  }
+  return "\"" o "\""
+}
+function strip(line,   i, c, q) {
+  q = ""
+  for (i = 1; i <= length(line); i++) {
+    c = substr(line, i, 1)
+    if (q == "\"" && c == "\\") { i++; continue }
+    if (q != "") { if (c == q) q = ""; continue }
+    if (c == "\"" || c == Q) { q = c; continue }
+    if (c == "#") return substr(line, 1, i - 1)
+  }
+  return line
+}
+function depth(s,   i, c, q, d) {
+  q = ""; d = 0
+  for (i = 1; i <= length(s); i++) {
+    c = substr(s, i, 1)
+    if (q == "\"" && c == "\\") { i++; continue }
+    if (q != "") { if (c == q) q = ""; continue }
+    if (c == "\"" || c == Q) { q = c; continue }
+    if (c == "[" || c == "{") d++
+    if (c == "]" || c == "}") d--
+  }
+  return d
+}
+function trim(s) { sub(/^[ \t\r\n]+/, "", s); sub(/[ \t\r\n]+$/, "", s); return s }
+function ws(s) { while (P <= length(s) && index(" \t\r\n,", substr(s, P, 1))) P++ }
+function pval(s,   c, o, q, first, k, t, j) {
+  ws(s); c = substr(s, P, 1)
+  if (c == "\"") {
+    o = ""; P++
+    while (P <= length(s)) {
+      c = substr(s, P, 1)
+      if (c == "\\") {
+        t = substr(s, P + 1, 1); P += 2
+        if (t == "n") o = o "\n"; else if (t == "t") o = o "\t"; else if (t == "\\" || t == "\"") o = o t; else fail("unsupported escape \\" t)
+        continue
+      }
+      if (c == "\"") { P++; return jstr(o) }
+      o = o c; P++
+    }
+    fail("unterminated string")
+  }
+  if (c == Q) {
+    j = index(substr(s, P + 1), Q); if (!j) fail("unterminated literal string")
+    o = substr(s, P + 1, j - 1); P += j + 1; return jstr(o)
+  }
+  if (c == "[") {
+    P++; o = "["; first = 1
+    while (1) {
+      ws(s); if (P > length(s)) fail("unterminated array")
+      if (substr(s, P, 1) == "]") { P++; return o "]" }
+      o = o (first ? "" : ",") pval(s); first = 0
+    }
+  }
+  if (c == "{") {
+    P++; o = "{"; first = 1
+    while (1) {
+      ws(s); if (P > length(s)) fail("unterminated inline table")
+      if (substr(s, P, 1) == "}") { P++; return o "}" }
+      k = ""
+      while (P <= length(s) && substr(s, P, 1) ~ /[A-Za-z0-9_-]/) { k = k substr(s, P, 1); P++ }
+      if (k == "") fail("bad inline-table key")
+      while (substr(s, P, 1) == " ") P++
+      if (substr(s, P, 1) != "=") fail("expected = in inline table"); P++
+      o = o (first ? "" : ",") jstr(k) ":" pval(s); first = 0
+    }
+  }
+  t = ""
+  while (P <= length(s) && !index(" \t\r\n,]}", substr(s, P, 1))) { t = t substr(s, P, 1); P++ }
+  if (t == "true" || t == "false") return t
+  if (t ~ /^[-+]?[0-9][0-9_]*(\.[0-9_]+)?([eE][-+]?[0-9]+)?$/) { gsub(/_/, "", t); sub(/^\+/, "", t); return t }
+  fail("unsupported value " t)
+}
+function emit(k, v) {
+  if (k in seen) fail("duplicate key " k)
+  seen[k] = 1; out = out (n++ ? ",\n" : "") jstr(k) ": " v
+}
+BEGIN { tbl = ""; ml = 0; acc = 0; n = 0; out = "" }
+{
+  if (ml) {
+    j = index($0, Q3)
+    if (j) { mlv = mlv substr($0, 1, j - 1); emit(mlk, jstr(mlv)); ml = 0; if (trim(substr($0, j + 3)) != "") fail("text after a closing triple quote") }
+    else mlv = mlv $0 "\n"
+    next
+  }
+  line = strip($0)
+  if (acc) { buf = buf "\n" line; if (depth(buf) <= 0) { acc = 0; P = 1; emit(acck, pval(buf)) } ; next }
+  line = trim(line)
+  if (line == "") next
+  if (line ~ /^\[\[/) fail("arrays of tables are not supported")
+  if (line ~ /^\[[A-Za-z0-9_.-]+\]$/) { tbl = substr(line, 2, length(line) - 2); next }
+  if (!match(line, /^[A-Za-z0-9_-]+[ \t]*=/)) fail("expected key = value")
+  key = trim(substr(line, 1, index(line, "=") - 1)); val = trim(substr(line, index(line, "=") + 1))
+  full = (tbl == "" ? key : tbl "." key)
+  if (substr(val, 1, 3) == "\"\"\"") fail("multi-line basic strings are not supported; use triple single quotes")
+  if (substr(val, 1, 3) == Q3) {
+    rest = substr(val, 4); j = index(rest, Q3)
+    if (j) { emit(full, jstr(substr(rest, 1, j - 1))); next }
+    ml = 1; mlk = full; mlv = (rest == "" ? "" : rest "\n"); next
+  }
+  if (depth(val) > 0) { acc = 1; acck = full; buf = val; next }
+  P = 1; v = pval(val); if (trim(substr(val, P)) != "") fail("text after value")
+  emit(full, v)
+}
+END {
+  if (bad) exit 1
+  if (ml || acc) { print FILENAME ": unterminated value" > "/dev/stderr"; exit 1 }
+  print "{" out "\n}"
+}'
+
+toml2json() {
+  local out
+  out="$(awk -v Q="'" -v Q3="'''" "$TOML_AWK" "$1")" || die "cannot read $1 (unsupported TOML; see the reader in $TOOL/vastgpu)"
+  jq -e . >/dev/null <<<"$out" || die "$1: reader produced invalid JSON"
+  printf '%s\n' "$out"
+}
+
+# ----------------------------------------------------------------------------- options
+
+POS=() JOB_ARGS=()
+MOCK="${VASTGPU_MOCK:-}" ; [[ "$MOCK" == 1 ]] || MOCK=""
+EXECUTE="" OPT_REPO="" OPT_RUNS="" OPT_CONFIG="" OPT_JOBS="" LIMIT=10 GPU="" MIN_VRAM="" MAX_DPH=""
+REGIONS="__cfg__" MIN_REL="" DISK="" OFFER="" MAX_HOURS="" CAP="" WAIT_MIN="" SESSION_ID="" SESSION=""
+REF="HEAD" STAGES="" EXPECT="" LINES=20 ALLOW_MISSING="" FORCE=""
+STALE_MIN="" IDLE_MIN="" INTERVAL_S="" ONCE="" RESUME=""
+
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "${BASH_SOURCE[0]}"; }
+
+while [[ $# -gt 0 ]]; do
+  a="$1"
+  case "$a" in
+    -h|--help) usage; exit 0 ;;
+    --mock) MOCK=1; shift ;;
+    --execute) EXECUTE=1; shift ;;
+    --allow-missing) ALLOW_MISSING=1; shift ;;
+    --force) FORCE=1; shift ;;
+    --once) ONCE=1; shift ;;
+    --resume) RESUME=1; shift ;;
+    --repo|--runs-dir|--config|--jobs|--job|--limit|--gpu|--min-vram|--max-dph|--regions|--min-reliability|--disk|--offer|--max-hours|--cap|--wait-min|--session-id|--session|--ref|--stages|--expect|--lines|--stale-min|--idle-min|--interval-s)
+      [[ $# -ge 2 ]] || die "$a needs a value"
+      v="$2"; shift 2
+      case "$a" in
+        --repo) OPT_REPO="$v" ;; --runs-dir) OPT_RUNS="$v" ;; --config) OPT_CONFIG="$v" ;; --jobs) OPT_JOBS="$v" ;;
+        --job) JOB_ARGS+=("$v") ;; --limit) LIMIT="$v" ;; --gpu) GPU="$v" ;; --min-vram) MIN_VRAM="$v" ;;
+        --max-dph) MAX_DPH="$v" ;; --regions) REGIONS="$v" ;; --min-reliability) MIN_REL="$v" ;; --disk) DISK="$v" ;;
+        --offer) OFFER="$v" ;; --max-hours) MAX_HOURS="$v" ;; --cap) CAP="$v" ;; --wait-min) WAIT_MIN="$v" ;;
+        --session-id) SESSION_ID="$v" ;; --session) SESSION="$v" ;; --ref) REF="$v" ;; --stages) STAGES="$v" ;;
+        --expect) EXPECT="$v" ;; --lines) LINES="$v" ;; --stale-min) STALE_MIN="$v" ;; --idle-min) IDLE_MIN="$v" ;;
+        --interval-s) INTERVAL_S="$v" ;;
+      esac ;;
+    -*) die "unknown option $a (see --help)" ;;
+    *) POS+=("$a"); shift ;;
+  esac
+done
+[[ ${#POS[@]} -ge 1 ]] || { usage; exit 2; }
+CMD="${POS[0]}"
+NUM_RE='^[0-9]+([.][0-9]+)?$'
+for v in "$LIMIT" "$LINES" ${MIN_VRAM:+"$MIN_VRAM"} ${MAX_DPH:+"$MAX_DPH"} ${MIN_REL:+"$MIN_REL"} ${DISK:+"$DISK"} \
+         ${OFFER:+"$OFFER"} ${MAX_HOURS:+"$MAX_HOURS"} ${CAP:+"$CAP"} ${WAIT_MIN:+"$WAIT_MIN"} ${STALE_MIN:+"$STALE_MIN"} \
+         ${IDLE_MIN:+"$IDLE_MIN"} ${INTERVAL_S:+"$INTERVAL_S"}; do
+  [[ "$v" =~ $NUM_RE ]] || die "not a number: $v"
+done
+
+need jq; need git; need awk
+TMPD="$(mktemp -d "${TMPDIR:-/tmp}/vastgpu.XXXXXX")"
+trap 'rm -rf "$TMPD"' EXIT
+
+# cfg KEY [DEFAULT]: a config value (arrays joined with commas)
+cfg() {
+  local v
+  v="$(jq -r --arg k "$1" '.[$k] | if . == null then empty elif type == "array" then join(",") else tostring end' "$TMPD/cfg.json")"
+  if [[ -z "$v" ]]; then [[ $# -ge 2 ]] || die "config $CONF: missing $1"; v="$2"; fi
+  printf '%s' "$v"
+}
+cfg_list() { jq -r --arg k "$1" '.[$k] // [] | .[]' "$TMPD/cfg.json"; }   # cfg_list KEY: one array item per line
+conf_path() { if [[ "$1" == /* ]]; then printf '%s' "$1"; else printf '%s/%s' "$CONF_DIR" "$1"; fi; }  # relative to the config file
+
+# The project: its repo, config, jobs file, names and box layout.
+REPO="" CONF="" CONF_DIR="" PNAME="" RUNS_REL="" RUNS="" FIXTURES=""
+load_project() {
+  local jobs
+  REPO="$(cd "${OPT_REPO:-$PWD}" && git rev-parse --show-toplevel 2>/dev/null)" || die "not in a git repository (pass --repo)"
+  CONF="${OPT_CONFIG:-${VASTGPU_CONFIG:-$REPO/vastgpu.toml}}"
+  [[ -f "$CONF" ]] || die "no config at $CONF: pass --config, set VASTGPU_CONFIG, or add vastgpu.toml at the repo root (see $TOOL/README.md)"
+  CONF_DIR="$(cd "$(dirname "$CONF")" && pwd)"; CONF="$CONF_DIR/$(basename "$CONF")"
+  toml2json "$CONF" > "$TMPD/cfg.json"
+  PNAME="$(cfg project.name)"
+  [[ "$PNAME" =~ $JOB_RE ]] || die "[project].name '$PNAME': use lower-case letters, digits and dashes"
+  RUNS_REL="$(cfg project.runs_dir runs/gpu)"; RUNS_REL="${RUNS_REL%/}"
+  [[ "$RUNS_REL" != /* && "$RUNS_REL" != *..* ]] || die "[project].runs_dir must be a path inside the repo"
+  jobs="${OPT_JOBS:-$(conf_path "$(cfg project.jobs jobs.toml)")}"
+  toml2json "$jobs" > "$TMPD/jobs.json"
+  RUNS="${OPT_RUNS:-${VASTGPU_RUNS_DIR:-$REPO/$RUNS_REL}}"
+  mkdir -p "$RUNS"; RUNS="$(cd "$RUNS" && pwd)"
+  FIXTURES="${VASTGPU_MOCK_FIXTURES:-$TOOL/testdata}"
+  KEY_ENV="$(cfg auth.api_key_env)"
+  CLI_PKG="$(cfg cli.package)"; CLI_VERSION="$(cfg cli.version)"; CLI_EXCLUDE="$(cfg cli.exclude_newer)"
+  SSH_KEY="$(cfg auth.ssh_key)"; SSH_KEY="${SSH_KEY/#\~/$HOME}"
+  KNOWN_HOSTS="$(cfg auth.known_hosts)"; KNOWN_HOSTS="${KNOWN_HOSTS/#\~/$HOME}"
+  SSH_USER="$(cfg session.ssh_user)"
+  BOX_ROOT_CFG="$(cfg session.box_root /workspace)"
+  [[ -z "$MOCK" ]] || echo "[mock mode: Vast answers from fixtures, the box is a local scratch directory; nothing leaves this machine]"
+}
+job_exists() { jq -e --arg p "jobs.$1." 'keys | any(startswith($p))' "$TMPD/jobs.json" >/dev/null; }
+job_names() { jq -r 'keys[] | select(startswith("jobs.")) | split(".")[1]' "$TMPD/jobs.json" | sort -u | tr '\n' ' '; }
+check_job() { job_exists "$1" || die "unknown job '$1'; jobs.toml has: $(job_names)"; }
+# jobv JOB FIELD [DEFAULT]: a job field; jobj JOB FIELD: the field as JSON (null if absent)
+jobv() {
+  local v
+  v="$(jq -r --arg k "jobs.$1.$2" '.[$k] | if . == null then empty elif type == "array" then join(",") else tostring end' "$TMPD/jobs.json")"
+  if [[ -z "$v" ]]; then [[ $# -ge 3 ]] || die "jobs.toml: job $1 has no $2"; v="$3"; fi
+  printf '%s' "$v"
+}
+jobj() { jq -c --arg k "jobs.$1.$2" '.[$k]' "$TMPD/jobs.json"; }
+# job_list JOB FIELD...: the first of the fields that is set, one array item per line
+job_list() { local j="$1"; shift; jq -r --arg j "$j" --argjson f "$(json_array "$@")" '. as $d | [$f[] | $d["jobs.\($j).\(.)"] | select(. != null)] | .[0] // [] | .[]' "$TMPD/jobs.json"; }
+
+now() { if [[ -n "$MOCK" && -n "${VASTGPU_FAKE_NOW:-}" ]]; then echo "${VASTGPU_FAKE_NOW%.*}"; else date +%s; fi; }
+iso() { date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
+stamp() { date -u +%Y%m%dT%H%M%S; }
+sha256() { shasum -a 256 "$1" | cut -d' ' -f1; }
+fmt2() { awk -v x="$1" 'BEGIN { printf "%.2f", x }'; }
+gitr() { git -C "$REPO" "$@"; }
+json_array() { if [[ $# -eq 0 ]]; then echo '[]'; else printf '%s\0' "$@" | jq -Rsc 'split("\u0000")[:-1]'; fi; }
+SCRUB='walk(if type == "object" then with_entries(select(.key | test("'"$SECRET_RE"'"; "i") | not)) else . end)'
+scrub() { jq "$SCRUB"; }
+
+# ----------------------------------------------------------------------------- sessions
+
+sdir() { printf '%s/%s' "$RUNS" "$1"; }
+sfile() { printf '%s/%s/session.json' "$RUNS" "$1"; }
+resolve_session() {  # resolve_session [ID|latest] -> id
+  local sid="${1:-}"
+  if [[ -n "$sid" && "$sid" != latest ]]; then
+    [[ -f "$(sfile "$sid")" ]] || die "no session $sid under $RUNS"
+    printf '%s' "$sid"; return
+  fi
+  sid="$(cd "$RUNS" && ls -d gpu-*/session.json 2>/dev/null | sort | tail -n 1 | cut -d/ -f1 || true)"
+  [[ -n "$sid" ]] || die "no sessions under $RUNS; start one with '$PROG up'"
+  printf '%s' "$sid"
+}
+sget() { jq -r "$2 | if . == null then empty else tostring end" "$(sfile "$1")"; }
+sset() {  # sset SID [jq options...] FILTER
+  local f; f="$(sfile "$1")"; shift
+  jq "$@" "$f" > "$f.tmp" && jq "$SCRUB" "$f.tmp" > "$f" && rm -f "$f.tmp"
+}
+event() {  # event SID WHAT [EXTRA-JSON]
+  sset "$1" --arg w "$2" --arg t "$(iso "$(now)")" --argjson x "${3:-{\}}" '.events += [({ts_utc: $t, what: $w} + $x)]'
+}
+
+# ----------------------------------------------------------------------------- Vast CLI
+
+vast() {  # vast ARGS... -> JSON on stdout
+  if [[ -n "$MOCK" ]]; then   # same empty-reply rule as the real CLI path below
+    local m; m="$(mock_vast "$@")" || exit 1
+    [[ "$m" =~ [^[:space:]] ]] || die "vastai $1 ${2:-} failed (exit 0): "
+    printf '%s\n' "$m"; return
+  fi
+  local key="${!KEY_ENV:-}" a rc=0 o e
+  [[ -n "$key" ]] || die "\$$KEY_ENV is not set ($(cfg project.key_help "see $TOOL/README.md, 'API key'"))"
+  need uvx
+  for a in "$@"; do [[ "$a" != *"$key"* ]] || die "refusing to put the API key on a command line"; done
+  local -a envs=()
+  while IFS= read -r a; do [[ -n "$a" ]] && envs+=("$a"); done < <(jq -r '.["cli.env"] // {} | to_entries[] | "\(.key)=\(.value)"' "$TMPD/cfg.json")
+  env -u "$KEY_ENV" ${envs[@]+"${envs[@]}"} VAST_API_KEY="$key" \
+    uvx --exclude-newer "$CLI_EXCLUDE" --from "$CLI_PKG==$CLI_VERSION" vastai "$@" --raw \
+    > "$TMPD/vast.out" 2> "$TMPD/vast.err" || rc=$?
+  o="$(cat "$TMPD/vast.out")"; e="$(cat "$TMPD/vast.err")"
+  o="${o//"$key"/<redacted>}"; e="${e//"$key"/<redacted>}"
+  rm -f "$TMPD/vast.out" "$TMPD/vast.err"
+  # With --raw, an HTTP error is a JSON object on stderr and an empty stdout, with exit 0.
+  # Not ${o//[[:space:]]/}: in bash 3.2 that is quadratic and hangs on a real search (~150 KB).
+  if [[ $rc -ne 0 || ! "$o" =~ [^[:space:]] ]]; then
+    die "vastai $1 ${2:-} failed (exit $rc): $(printf '%s' "$e" | tail -c 800)"
+  fi
+  jq -e . >/dev/null 2>&1 <<<"$o" || die "vastai $1 ${2:-}: not JSON: ${o:0:300}"
+  printf '%s\n' "$o"
+}
+
+fixture() {
+  local f="$FIXTURES/$1.json"
+  jq -e 'has("_fixture") and has("response")' "$f" >/dev/null || die "fixture $1.json lacks its _fixture note"
+  jq 'if .response == null then empty else .response end' "$f"   # null: the CLI printed nothing
+}
+mock_vast() {
+  local st="$RUNS/mock_state.json" r id
+  json_array "$@" >> "$RUNS/mock_calls.log"
+  [[ -f "$st" ]] || echo '{"instances": {}}' > "$st"
+  case "$1 ${2:-}" in
+    "search offers") fixture search_offers ;;
+    "show user") fixture show_user ;;
+    "create instance")
+      r="$(fixture create_instance)"; id="$(jq -r .new_contract <<<"$r")"
+      jq --arg i "$id" --arg o "$3" --argjson t "$(now)" '.instances[$i] = {offer: $o, state: "running", created: $t}' "$st" > "$st.tmp"
+      mv "$st.tmp" "$st"; printf '%s\n' "$r" ;;
+    "destroy instance")
+      jq --arg i "$3" '.instances[$i].state = "destroyed"' "$st" > "$st.tmp"; mv "$st.tmp" "$st"
+      fixture destroy_instance ;;
+    "show instance")
+      fixture show_instance | jq --slurpfile s "$st" --arg i "$3" \
+        'if ($s[0].instances[$i].state // "destroyed") == "destroyed" then {instances: null}
+         else . + {id: ($i | tonumber), start_date: $s[0].instances[$i].created} end' ;;
+    "show instances")
+      fixture show_instance | jq --slurpfile s "$st" \
+        '. as $row | [$s[0].instances | to_entries[] | select(.value.state != "destroyed")
+         | $row + {id: (.key | tonumber), start_date: .value.created}]' ;;
+    *) die "mock: no fixture for vastai $*" ;;
+  esac
+}
+
+show_instance() {  # show_instance ID -> scrubbed row, or nothing when gone
+  local r; r="$(vast show instance "$1")"
+  jq -e 'type == "object" and (has("instances") and .instances == null | not)' >/dev/null <<<"$r" || return 0
+  scrub <<<"$r"
+}
+instance_gone() { local r; r="$(vast show instances)"; ! jq -e --argjson i "$1" 'any(.[]?; .id == $i)' >/dev/null <<<"$r"; }
+ssh_target() {  # JSON row on stdin -> "host port", direct if port 22 is mapped, else Vast's proxy
+  jq -r 'if ((.ports // {})["22/tcp"] // null) != null and ((.public_ipaddr // "") | length) > 0
+         then "\(.public_ipaddr | gsub("\\s"; "")) \(.ports["22/tcp"][0].HostPort)"
+         elif .ssh_host and .ssh_port then "\(.ssh_host) \(.ssh_port)" else empty end'
+}
+credit() { vast show user | scrub | jq -r '.credit // 0'; }
+
+# ----------------------------------------------------------------------------- offers
+
+JQ_OFFERS='
+def norm: gsub("^\\s+|\\s+$"; "") | gsub("[\\s_-]+"; "_") | ascii_upcase;
+def cc: (. // "") | split(",") | last | gsub("^\\s+|\\s+$"; "") | ascii_upcase;
+def n($k): (.[$k] // 0) | tonumber;
+def problems($f): [
+  (if n("num_gpus") != 1 then "num_gpus != 1" else empty end),
+  (if n("cuda_max_good") < $f.min_cuda then "cuda \(.cuda_max_good) < \($f.min_cuda)" else empty end),
+  (if $f.datacenter and .hosting_type != 1 then "not a datacenter host (hosting_type != 1)" else empty end),
+  (if $f.verified and .verification != "verified" then "verification \(.verification)" else empty end),
+  (if .cpu_arch != $f.cpu_arch then "cpu_arch \(.cpu_arch)" else empty end),
+  (if ([n("reliability"), n("reliability2")] | max) < $f.min_reliability then "reliability \(.reliability)" else empty end),
+  (if n("gpu_ram") < $f.min_vram_gb * 1000 then "gpu_ram \(.gpu_ram) MB" else empty end),
+  (if n("cpu_cores_effective") < $f.min_vcpu then "vcpu \(.cpu_cores_effective)" else empty end),
+  (if n("cpu_ram") < $f.min_ram_gb * 1000 then "cpu_ram \(.cpu_ram) MB" else empty end),
+  (if n("disk_space") < $f.disk_gb then "disk \(.disk_space) GB" else empty end),
+  (if n("dph_total") > $f.max_dph or n("dph_total") <= 0 then "dph_total \(.dph_total) > \($f.max_dph)" else empty end),
+  (if n("inet_down_cost") > $f.max_inet_usd_per_gb then "inet_down_cost \(.inet_down_cost) $/GB" else empty end),
+  (if n("inet_up_cost") > $f.max_inet_usd_per_gb then "inet_up_cost \(.inet_up_cost) $/GB" else empty end),
+  (if ($f.gpu_names | length) > 0 and ((.gpu_name // "") | norm) as $g | ($f.gpu_names | any(. == $g)) | not then "gpu \(.gpu_name)" else empty end),
+  (if ($f.regions | length) > 0 and ((.geolocation | cc) as $c | ($f.regions | any(. == $c)) | not) then "region \(.geolocation)" else empty end),
+  (if .rented == true or .rentable == false then "not rentable" else empty end)
+];
+def keep: {id, machine_id, host_id, gpu_name, gpu_ram, cuda_max_good, driver_version, compute_cap, cpu_name,
+  cpu_cores_effective, cpu_ram, cpu_arch, disk_space, dph_base, dph_total, storage_total_cost, inet_down_cost,
+  inet_up_cost, reliability, verification, hosting_type, geolocation, direct_port_count};
+'
+
+filters() {  # the offer filters for the given jobs, as JSON
+  local names="" vram=0 j jn regions
+  for j in "$@"; do
+    check_job "$j"
+    jn="$(jobv "$j" gpu_names "")"
+    if [[ -n "$jn" ]]; then
+      if [[ -z "$names" ]]; then names="$jn"
+      else names="$(jq -rn --arg a "$names" --arg b "$jn" '($b | split(",")) as $b | $a | split(",") | map(select(. as $x | $b | any(.[]; . == $x))) | join(",")')"
+        [[ -n "$names" ]] || die "jobs $* allow no common GPU"
+      fi
+    fi
+    vram="$(awk -v a="$vram" -v b="$(jobv "$j" min_vram_gb 0)" 'BEGIN { print (b > a ? b : a) }')"
+  done
+  [[ -z "$GPU" ]] || names="$GPU"
+  [[ -z "$MIN_VRAM" ]] || vram="$MIN_VRAM"
+  if [[ "$REGIONS" == "__cfg__" ]]; then regions="$(cfg offers.regions "")"; else regions="$REGIONS"; fi
+  jq -n --arg names "$names" --argjson vram "$vram" --arg regions "$regions" \
+    --argjson min_cuda "$(cfg offers.min_cuda)" --argjson dc "$(cfg offers.datacenter)" --argjson ver "$(cfg offers.verified)" \
+    --arg arch "$(cfg offers.cpu_arch)" --argjson rel "${MIN_REL:-$(cfg offers.min_reliability)}" \
+    --argjson inet "$(cfg offers.max_inet_usd_per_gb)" --argjson vcpu "$(cfg session.min_vcpu)" \
+    --argjson ram "$(cfg session.min_ram_gb)" --argjson disk "${DISK:-$(cfg session.disk_gb)}" \
+    --argjson dph "${MAX_DPH:-$(cfg budget.max_usd_per_hour)}" \
+    'def norm: gsub("^\\s+|\\s+$"; "") | gsub("[\\s_-]+"; "_") | ascii_upcase;
+     {gpu_names: ($names | split(",") | map(select(length > 0) | norm)), min_vram_gb: $vram, min_cuda: $min_cuda,
+      datacenter: $dc, verified: $ver, cpu_arch: $arch, min_reliability: $rel, max_inet_usd_per_gb: $inet,
+      regions: ($regions | split(",") | map(gsub("\\s"; "") | ascii_upcase | select(length > 0))),
+      min_vcpu: $vcpu, min_ram_gb: $ram, disk_gb: $disk, max_dph: $dph}'
+}
+
+offer_query() {  # filters JSON on stdin -> the vastai query string
+  jq -r '[ "num_gpus=1", "rentable=True", "rented=False", "external=False",
+    "datacenter=\(if .datacenter then "True" else "False" end)", "verified=\(if .verified then "True" else "False" end)",
+    "cuda_vers>=\(.min_cuda)", "cpu_arch=\(.cpu_arch)", "reliability>=\(.min_reliability)",
+    "gpu_ram>=\(.min_vram_gb)", "cpu_cores_effective>=\(.min_vcpu)", "cpu_ram>=\(.min_ram_gb)",
+    "disk_space>=\(.disk_gb)", "dph<=\(.max_dph)", "inet_down_cost<=\(.max_inet_usd_per_gb)",
+    "inet_up_cost<=\(.max_inet_usd_per_gb)" ]
+    + (if (.gpu_names | length) > 0 then ["gpu_name in [\(.gpu_names | join(","))]"] else [] end)
+    + (if (.regions | length) > 0 then ["geolocation in [\(.regions | join(","))]"] else [] end) | join(" ")'
+}
+
+search() {  # search FILTERS-JSON -> {ok: [...], bad: [[offer, problems]...]}
+  local f="$1" rows
+  rows="$(vast search offers "$(offer_query <<<"$f")" -o "$(cfg offers.order)" --storage "$(jq -r .disk_gb <<<"$f")" \
+          --limit "$(( LIMIT * 3 > 30 ? LIMIT * 3 : 30 ))" -t on-demand)"
+  jq -e 'type == "array"' >/dev/null <<<"$rows" || die "search offers: unexpected response"
+  jq --argjson f "$f" "$JQ_OFFERS"'
+    map({o: ., p: problems($f)})
+    | {ok: (map(select(.p | length == 0) | .o | keep) | sort_by([(.dph_total | tonumber), .id])),
+       bad: map(select(.p | length > 0) | [.o, .p])}' <<<"$rows"
+}
+
+print_offers() {  # print_offers RESULT N
+  printf '%10s  %-14s %5s %5s %6s  %5s %5s  %6s  %13s  %s\n' offer gpu vram cuda '$/h' vcpu ram rel 'in/out $/GB' where
+  jq -r --argjson n "$2" '.ok[:$n][] | [.id, .gpu_name, ((.gpu_ram // 0) / 1024 | floor), .cuda_max_good, .dph_total,
+      (.cpu_cores_effective // 0), ((.cpu_ram // 0) / 1000 | floor), (.reliability // 0), (.inet_down_cost // 0),
+      (.inet_up_cost // 0), .geolocation] | @tsv' <<<"$1" |
+    awk -F'\t' '{ printf "%10s  %-14s %4sG %5s %6.3f  %5.1f %4sG  %6.4f  %.4f/%.4f  %s\n", $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11 }'
+  jq -e '.ok | length > 0' >/dev/null <<<"$1" || echo "(no offer matches)"
+  jq -r '.bad | if length > 0 then "note: \(length) returned offer(s) failed the local re-check and were dropped, e.g. offer \(.[0][0].id): \(.[0][1] | join("; "))" else empty end' <<<"$1"
+}
+
+cmd_offers() {
+  local f res
+  f="$(filters ${JOB_ARGS[@]+"${JOB_ARGS[@]}"})"
+  echo "query: $(offer_query <<<"$f")"
+  jq -e '.regions | length > 0' >/dev/null <<<"$f" || echo "regions: any (set [offers].regions or --regions to restrict)"
+  res="$(search "$f")"
+  print_offers "$res" "$LIMIT"
+  if [[ -n "$MOCK" || -n "${!KEY_ENV:-}" ]]; then
+    echo "credit: \$$(fmt2 "$(credit)")  (nothing was rented)"
+  fi
+}
+
+# ----------------------------------------------------------------------------- up / down
+
+onstart_text() {  # box/onstart.sh without comment and blank lines (Vast stores it as a string)
+  awk 'NR == 1 && /^#!/ { print; next } /^[ \t]*#/ || /^[ \t]*$/ { next } { print }' "$TOOL/box/onstart.sh"
+}
+
+cmd_up() {
+  [[ ${#JOB_ARGS[@]} -ge 1 ]] || die "up needs --job (repeatable)"
+  local f res offer j max_hours dph inet planned cap cr reserve deadman sid image disk envs onstart
+  f="$(filters "${JOB_ARGS[@]}")"
+  res="$(search "$f")"
+  if [[ -n "$OFFER" ]]; then
+    offer="$(jq -c --argjson id "$OFFER" '.ok[] | select(.id == $id)' <<<"$res")"
+    if [[ -z "$offer" ]]; then
+      die "offer $OFFER is not available or fails the filters$(jq -r --argjson id "$OFFER" '.bad[] | select(.[0].id == $id) | ": " + (.[1] | join("; "))' <<<"$res")"
+    fi
+  else
+    offer="$(jq -c '.ok[0] // empty' <<<"$res")"
+    [[ -n "$offer" ]] || { print_offers "$res" 10; die "no offer matches the filters"; }
+  fi
+  if [[ -n "$MAX_HOURS" ]]; then max_hours="$MAX_HOURS"; else
+    max_hours="$( [[ -n "$(cfg setup.script "")" ]] && cfg setup.hours 1 || echo 0)"
+    for j in "${JOB_ARGS[@]}"; do max_hours="$(awk -v a="$max_hours" -v b="$(jobv "$j" max_hours)" 'BEGIN { print a + b }')"; done
+  fi
+  dph="$(jq -r .dph_total <<<"$offer")"
+  inet="$(jq -r '[(.inet_down_cost // 0), (.inet_up_cost // 0)] | max' <<<"$offer")"
+  planned="$(awk -v d="$dph" -v h="$max_hours" -v i="$inet" -v b="$(cfg budget.bandwidth_gb_est 25)" 'BEGIN { printf "%.4f", d * h + i * b }')"
+  cap="${CAP:-$(cfg budget.session_cap_usd)}"
+  awk -v d="$dph" -v m="$(jq -r .max_dph <<<"$f")" 'BEGIN { exit !(d <= m) }' || die "offer price $dph \$/h is above the guard"
+  awk -v p="$planned" -v c="$cap" 'BEGIN { exit !(p <= c) }' ||
+    die "planned max cost \$$(fmt2 "$planned") ($dph \$/h x $max_hours h + bandwidth) exceeds the session cap \$$(fmt2 "$cap")"
+  cr="$(credit)"; reserve="$(cfg budget.min_credit_after_usd)"
+  awk -v c="$cr" -v p="$planned" -v r="$reserve" 'BEGIN { exit !(c - p >= r) }' ||
+    die "credit \$$(fmt2 "$cr") - planned \$$(fmt2 "$planned") < reserve \$$reserve: add credit first"
+  deadman="$(awk -v h="$max_hours" -v m="$(cfg budget.deadman_margin_hours)" 'BEGIN { printf "%d", (h + m) * 60 + 0.5 }')"
+  sid="${SESSION_ID:-gpu-$(stamp)-$(gitr rev-parse --short=8 HEAD)}"
+  [[ "$sid" =~ $SESSION_RE ]] || die "bad session id $sid"
+  image="$(cfg image.ref)"; disk="$(jq -r .disk_gb <<<"$f")"
+  envs="-e VASTGPU_SESSION=$sid -e VASTGPU_DEADMAN_MIN=$deadman -e VASTGPU_IMAGE_REF=$image -e VASTGPU_PROJECT=$PNAME -e VASTGPU_BOX_ROOT=$BOX_ROOT_CFG"
+  onstart="$(onstart_text)"
+  local -a create=(create instance "$(jq -r .id <<<"$offer")" --image "$image" --disk "$disk" --label "$PNAME-$sid"
+                   --env "$envs" --onstart-cmd "$onstart" --ssh --direct --cancel-unavail)
+  mkdir -p "$(sdir "$sid")"
+  jq -n --arg sid "$sid" --arg t "$(iso "$(now)")" --argjson jobs "$(json_array "${JOB_ARGS[@]}")" \
+    --argjson offer "$offer" --argjson f "$f" --arg image "$image" --argjson disk "$disk" --argjson mh "$max_hours" \
+    --argjson dm "$deadman" --argjson cap "$cap" --argjson planned "$(fmt2 "$planned")" --argjson cr "$cr" \
+    --arg cli "$CLI_PKG==$CLI_VERSION" --arg osha "$(printf '%s\n' "$onstart" | shasum -a 256 | cut -d' ' -f1)" \
+    --argjson mock "$([[ -n "$MOCK" ]] && echo true || echo false)" \
+    '{session: $sid, status: "planned", created_utc: $t, jobs: $jobs, offer: $offer, filters: $f, image: $image,
+      disk_gb: $disk, max_hours: $mh, deadman_min: $dm, cap_usd: $cap, planned_max_usd: $planned, credit_at_up: $cr,
+      vastai: $cli, onstart_sha256: $osha, mock: $mock, events: []}' | scrub > "$(sfile "$sid")"
+  jq -r '"session   \(.session)  jobs \(.jobs | join(", "))"' "$(sfile "$sid")"
+  jq -r '"offer     \(.id)  \(.gpu_name) \((.gpu_ram / 1024) | floor) GB  cuda \(.cuda_max_good)  driver \(.driver_version)  \(.geolocation)  machine \(.machine_id)"' <<<"$offer"
+  echo "price     $dph \$/h (incl. $disk GB disk)  bandwidth $(jq -r '"\(.inet_down_cost)/\(.inet_up_cost)"' <<<"$offer") \$/GB"
+  echo "limits    max $max_hours h -> planned max \$$(fmt2 "$planned") (cap \$$(fmt2 "$cap")); in-box dead-man at $deadman min; credit \$$(fmt2 "$cr")"
+  echo "image     $image"
+  echo "onstart   box/onstart.sh ($(printf '%s\n' "$onstart" | wc -c | tr -d ' ') bytes without comments)"
+  local shown="" a
+  for a in vastai "${create[@]}" --raw; do
+    if [[ "$a" == "$onstart" ]]; then a="<onstart.sh>"; fi
+    shown="$shown $(printf '%q' "$a")"
+  done
+  echo "command  $shown   (key from \$$KEY_ENV)"
+  if [[ -z "$EXECUTE" ]]; then
+    echo "PLAN ONLY (session $sid recorded as planned). Approve the spend, then re-run with --execute."
+    return 0
+  fi
+  sset "$sid" '.status = "creating"'
+  local resp
+  if ! resp="$(vast "${create[@]}")"; then
+    sset "$sid" '.status = "create_failed"'; event "$sid" create_error
+    die "create failed: run '$PROG list' now; an instance labelled $PNAME-$sid may exist and bill"
+  fi
+  resp="$(scrub <<<"$resp")"
+  if ! jq -e '.success == true and (.new_contract // null) != null' >/dev/null <<<"$resp"; then
+    sset "$sid" '.status = "create_failed"'; event "$sid" create_failed "$(jq -c '{response: .}' <<<"$resp")"
+    die "create instance failed: $resp"
+  fi
+  local iid; iid="$(jq -r .new_contract <<<"$resp")"
+  sset "$sid" --argjson i "$iid" '.instance_id = $i | .status = "running"'
+  event "$sid" created "{\"instance_id\": $iid}"
+  echo "instance  $iid created; BILLING HAS STARTED"
+  if [[ "${WAIT_MIN:-20}" != 0 ]]; then wait_running "$sid" "$iid" "${WAIT_MIN:-20}"; fi
+  echo "next:"
+  echo "  $( [[ "$(uname)" == Darwin ]] && echo 'caffeinate -i ')$PROG guard --session $sid --execute >> $RUNS/$sid/guard.log 2>&1 &"
+  echo "  $PROG push --session $sid --execute"
+}
+
+wait_running() {  # wait_running SID IID MINUTES: poll until running with an SSH target; record the row
+  local t0 inst st
+  t0="$(date +%s)"
+  while :; do
+    inst="$(show_instance "$2")"
+    st="$(jq -r '.actual_status // empty' <<<"${inst:-{\}}")"
+    if [[ "$st" == running && -n "$(ssh_target <<<"$inst")" ]]; then
+      sset "$1" --argjson r "$inst" --argjson now "$(now)" \
+        '.instance = ($r | {id, machine_id, host_id, gpu_name, cuda_max_good, driver_version, dph_total, start_date,
+                            image_uuid, image_runtype, public_ipaddr, ssh_host, ssh_port, geolocation, actual_status, label})
+         | .start_epoch = ($r.start_date // $now)'
+      echo "instance  $2 running"
+      return 0
+    fi
+    if (( $(date +%s) - t0 > $3 * 60 )); then
+      echo "instance  $2 not running after $3 min (status '$st'); check '$PROG status', or '$PROG down --execute'"
+      return 0
+    fi
+    sleep 15
+  done
+}
+
+destroy() {  # destroy SID REASON: delete (not stop), then verify it is gone
+  local sid="$1" iid resp i
+  iid="$(sget "$sid" .instance_id)"
+  event "$sid" destroy_requested "$(jq -cn --arg r "$2" '{reason: $r}')"
+  # The real CLI's `destroy instance … --raw` prints nothing on success, which vast() reports as
+  # a failure (seen 2026-12-02). Never stop on the reply: 'show instances' below is the check.
+  if resp="$(vast destroy instance "$iid" -y 2>&1)"; then
+    echo "destroy   instance $iid: $(scrub <<<"$resp" | jq -c .)"
+  else
+    echo "destroy   instance $iid: the call reported: $(printf '%s' "$resp" | tail -c 400) (verifying anyway)"
+  fi
+  for i in $(seq 1 40); do
+    if instance_gone "$iid"; then
+      local cost; cost="$(accrued_json "$sid" "" | jq -r '.cost * 100 | round / 100')"
+      sset "$sid" --arg t "$(iso "$(now)")" --argjson c "$cost" '.status = "destroyed" | .destroyed_utc = $t | .final_cost_estimate_usd = $c'
+      event "$sid" destroyed "$(jq -cn --arg r "$2" '{reason: $r}')"
+      echo "verified  instance $iid is gone from 'show instances'"
+      return 0
+    fi
+    [[ -n "$MOCK" ]] || sleep 15
+  done
+  event "$sid" destroy_unverified
+  die "instance $iid STILL LISTED after destroy: it may still bill. Check the console now."
+}
+
+cmd_down() {
+  local sid iid
+  sid="$(resolve_session "$SESSION")"
+  iid="$(sget "$sid" .instance_id)"
+  if [[ -z "$iid" ]]; then echo "session $sid ($(sget "$sid" .status)) never created an instance: nothing to destroy"; return 0; fi
+  if instance_gone "$iid"; then
+    if [[ "$(sget "$sid" .status)" != destroyed ]]; then
+      sset "$sid" --arg t "$(iso "$(now)")" '.status = "destroyed" | .destroyed_utc = $t'
+      event "$sid" found_gone '{"by": "down"}'
+    fi
+    echo "session $sid: instance $iid is already gone from 'show instances'"
+    return 0
+  fi
+  echo "session $sid: instance $iid ($(sget "$sid" .offer.gpu_name)) will be DESTROYED, not stopped: its disk and everything on it (checkout, data, checkpoints) is deleted."
+  echo "command   vastai destroy instance $iid -y --raw"
+  echo "then      vastai show instances --raw   (must not list it)"
+  if [[ -z "$EXECUTE" ]]; then echo "PLAN ONLY. Pull first if the outputs are not back yet. Re-run with --execute."; return 0; fi
+  destroy "$sid" down
+  echo "cost      ~\$$(sget "$sid" .final_cost_estimate_usd) (estimate; the Vast billing page is the record)"
+}
+
+cmd_list() {
+  local rows n open=0 f
+  rows="$(vast show instances | scrub)"
+  jq -r '.[]? | "instance \(.id)  \(.actual_status)  \(.gpu_name)  \(.dph_total) $/h  label \(.label)"' <<<"$rows"
+  n="$(jq 'length' <<<"$rows")"
+  for f in "$RUNS"/gpu-*/session.json; do
+    [[ -f "$f" ]] || continue
+    if jq -e '(.instance_id // null) != null and .status != "destroyed"' "$f" >/dev/null; then
+      open=$((open + 1))
+      jq -r '"local session \(.session) records instance \(.instance_id) as \(.status)"' "$f"
+    fi
+  done
+  if [[ "$n" == 0 && $open == 0 ]]; then echo "nothing billable"; return 0; fi
+  if [[ "$n" != 0 ]]; then echo "BILLABLE OR UNRECORDED RESOURCES REMAIN"; else echo "local records disagree with Vast: check them"; fi
+  return 1
+}
+
+cmd_whoami() {
+  vast show user | scrub | jq -r 'to_entries[] | select(.key | IN("credit", "balance", "email_verified", "has_billing",
+    "billing_creditonly", "balance_threshold_enabled")) | "\(.key): \(.value)"'
+}
+
+# ----------------------------------------------------------------------------- box access
+
+# On the box: BOX_R (session.box_root), the checkout BOX_REPO = BOX_R/<name>, and the tool's
+# own directory BOX_DIR = BOX_R/<name>-box (bin/, jobs/, uploads/, bundles/, current, journal).
+BOX_R="" BOX_REPO="" BOX_DIR="" BOX_HOST="" BOX_PORT=""
+SSH_OPTS=()
+box_paths() { BOX_REPO="$BOX_R/$PNAME"; BOX_DIR="$BOX_R/$PNAME-box"; }
+box_init() {  # box_init SID: where the box is (or the local stand-in in mock mode)
+  SSH_OPTS=(-i "$SSH_KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$KNOWN_HOSTS"
+            -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30)
+  if [[ -n "$MOCK" ]]; then
+    BOX_R="${VASTGPU_MOCK_BOX:-$(sdir "$1")/mockbox}"
+    mkdir -p "$BOX_R/$PNAME-box"; BOX_R="$(cd "$BOX_R" && pwd)"; box_paths
+    echo mock > "$BOX_DIR/onstart.done"      # what onstart.sh leaves on a real box
+    return 0
+  fi
+  BOX_R="$BOX_ROOT_CFG"; box_paths
+  local iid inst t
+  iid="$(sget "$1" .instance_id)"
+  [[ -n "$iid" ]] || return 0
+  inst="$(show_instance "$iid")"
+  t="$(ssh_target <<<"${inst:-{\}}")"
+  BOX_HOST="${t% *}"; BOX_PORT="${t#* }"
+  [[ -n "$t" ]] || { BOX_HOST=""; BOX_PORT=""; }
+}
+box_need() { [[ -n "$MOCK" || -n "$BOX_HOST" ]] || die "no SSH target: the instance is not running (see '$PROG status')"; }
+box_bash() {  # box_bash SCRIPT [ARGS...]: run a bash script on the box, with the VASTGPU_* layout set
+  local script="$1" body q=""; shift
+  body="export VASTGPU_BOX_ROOT=$(printf '%q' "$BOX_R") VASTGPU_PROJECT=$(printf '%q' "$PNAME")"
+  body="$body VASTGPU_REPO_DIR=$(printf '%q' "$BOX_REPO") VASTGPU_BOX_DIR=$(printf '%q' "$BOX_DIR") VASTGPU_RUNS_REL=$(printf '%q' "$RUNS_REL")"
+  body="$body"$'\n'"$script"
+  if [[ -n "$MOCK" ]]; then
+    bash -s -- "$@" <<<"export VASTGPU_BOX_NO_TMUX=1"$'\n'"$body"     # never start a tmux server on your machine
+  else
+    box_need
+    local a; for a in "$@"; do q="$q $(printf '%q' "$a")"; done
+    ssh "${SSH_OPTS[@]}" -p "$BOX_PORT" "$SSH_USER@$BOX_HOST" "bash -s --$q" <<<"$body"
+  fi
+}
+box_upload() {  # box_upload REMOTE_DIR FILES...
+  local d="$1"; shift
+  if [[ -n "$MOCK" ]]; then mkdir -p "$d"; cp -p "$@" "$d/"; return 0; fi
+  box_need
+  box_bash "mkdir -p $(printf '%q' "$d")"
+  scp -q "${SSH_OPTS[@]}" -P "$BOX_PORT" "$@" "$SSH_USER@$BOX_HOST:$d/"
+}
+box_rsync() {  # box_rsync LIST_FILE SRC_ROOT DEST_DIR
+  mkdir -p "$3"
+  if [[ -n "$MOCK" ]]; then rsync -a --files-from="$1" "$2/" "$3/"; return 0; fi
+  box_need
+  local e; e="ssh$(printf ' %q' "${SSH_OPTS[@]}" -p "$BOX_PORT")"
+  rsync -a --partial --files-from="$1" -e "$e" "$SSH_USER@$BOX_HOST:$2/" "$3/"
+}
+box_push_tree() {  # box_push_tree LIST_FILE SRC_ROOT DEST_DIR: send the listed files (relative to SRC_ROOT) to the box
+  if [[ -n "$MOCK" ]]; then mkdir -p "$3"; rsync -a --files-from="$1" "$2/" "$3/"; return 0; fi
+  box_need
+  local e; e="ssh$(printf ' %q' "${SSH_OPTS[@]}" -p "$BOX_PORT")"
+  rsync -a --partial --files-from="$1" -e "$e" "$2/" "$SSH_USER@$BOX_HOST:$3/"
+}
+describe_box() { if [[ -n "$MOCK" ]]; then echo "mock box at $BOX_R"; else echo "$SSH_USER@$BOX_HOST:$BOX_PORT"; fi; }
+
+# ----------------------------------------------------------------------------- push
+
+PUSH_SCRIPT='set -euo pipefail
+B="$VASTGPU_BOX_DIR"; bundle="$B/bundles/$1"; sha="$2"; ref="$3"
+for _ in $(seq 1 60); do [ -f "$B/onstart.done" ] && break; sleep 10; done
+command -v git >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git ca-certificates >/dev/null; }
+mkdir -p "$VASTGPU_REPO_DIR"; cd "$VASTGPU_REPO_DIR"
+[ -d .git ] || git init -q
+git bundle verify -q "$bundle" >/dev/null
+git fetch -q "$bundle" "+$ref:refs/vastgpu/pushed"
+git -c advice.detachedHead=false checkout -q --detach "$sha"
+test "$(git rev-parse HEAD)" = "$sha"
+test -z "$(git status --porcelain --untracked-files=no)"
+echo "push: HEAD=$sha clean"'
+
+running_session() {  # running_session SID: dies unless the session has a running, pushed instance
+  local st; st="$(sget "$1" .status)"
+  [[ -n "$(sget "$1" .instance_id)" && "$st" == running ]] || die "session $1 has no running instance (status $st)"
+  [[ -n "$(sget "$1" .pushed.sha)" ]] || die "session $1: push the repo first ('$PROG push --session $1 --execute')"
+}
+
+BOX_FILES=()
+box_scripts() {  # BOX_FILES = what push sends to BOX_DIR/bin: run.sh, [setup].script, [box].scripts, [box].job_env (as job_env.sh)
+  local f env names=" run.sh " list=()
+  BOX_FILES=("$TOOL/box/run.sh")
+  f="$(cfg setup.script "")"; [[ -z "$f" ]] || list+=("$f")
+  while IFS= read -r f; do [[ -z "$f" ]] || list+=("$f"); done < <(cfg_list box.scripts)
+  for f in ${list[@]+"${list[@]}"}; do
+    f="$(conf_path "$f")"; [[ -f "$f" ]] || die "box script $f not found"
+    [[ "$names" != *" $(basename "$f") "* ]] || die "two box scripts are named $(basename "$f")"
+    names="$names$(basename "$f") "; BOX_FILES+=("$f")
+  done
+  env="$(cfg box.job_env "")"
+  if [[ -n "$env" ]]; then
+    env="$(conf_path "$env")"; [[ -f "$env" ]] || die "[box].job_env $env not found"
+    cp "$env" "$TMPD/job_env.sh"; BOX_FILES+=("$TMPD/job_env.sh")
+  fi
+}
+
+cmd_push() {
+  local sid sha dirty bundle bsha s out scripts=() n
+  sid="$(resolve_session "$SESSION")"
+  dirty="$(gitr status --porcelain --untracked-files=no)"
+  [[ -z "$dirty" ]] || die "the working tree has uncommitted changes; commit or stash them first:"$'\n'"$dirty"
+  sha="$(gitr rev-parse --verify "$REF^{commit}")" || die "no commit $REF"
+  if [[ "$REF" != HEAD && -z "$(gitr rev-parse --symbolic-full-name "$REF")" ]]; then
+    die "'$REF' is not a ref name (git bundle needs one): check it out, or pass a branch or tag"
+  fi
+  bundle="$(sdir "$sid")/$PNAME-${sha:0:12}.bundle"
+  gitr bundle create -q "$bundle" "$REF" 2>/dev/null || gitr bundle create "$bundle" "$REF"
+  gitr bundle verify -q "$bundle" >/dev/null 2>&1 || die "bundle $bundle does not verify"
+  bsha="$(sha256 "$bundle")"
+  echo "bundle    $bundle ($(( $(wc -c < "$bundle") / 1000 )) kB, sha256 ${bsha:0:16}...) at $REF = $sha"
+  box_scripts; scripts=("${BOX_FILES[@]}")
+  if [[ -n "$EXECUTE" || -n "$MOCK" ]]; then box_init "$sid"; else BOX_R="$BOX_ROOT_CFG"; box_paths; fi
+  n=""; for s in "${scripts[@]}"; do n="$n${n:+, }$(basename "$s")"; done
+  echo "plan      upload bundle -> $BOX_DIR/bundles/, box scripts $n -> $BOX_DIR/bin/"
+  echo "          then on the box: git fetch the bundle into $BOX_REPO, checkout --detach ${sha:0:12}, require a clean tree"
+  if [[ -z "$EXECUTE" ]]; then echo "PLAN ONLY (the bundle above is local). Re-run with --execute."; return 0; fi
+  s="$(sget "$sid" .status)"
+  [[ -n "$(sget "$sid" .instance_id)" && "$s" == running ]] || die "session $sid has no running instance (status $s)"
+  box_upload "$BOX_DIR/bundles" "$bundle"
+  box_upload "$BOX_DIR/bin" "${scripts[@]}"
+  out="$(box_bash "$PUSH_SCRIPT" "$(basename "$bundle")" "$sha" "$REF")" || die "push: the box script failed: $out"
+  [[ "$out" == *"push: HEAD=$sha clean"* ]] || die "push: the box did not confirm HEAD=$sha: $out"
+  local sums="{}" p
+  for p in "${scripts[@]}"; do sums="$(jq -c --arg k "$(basename "$p")" --arg v "$(sha256 "$p")" '. + {($k): $v}' <<<"$sums")"; done
+  sset "$sid" --arg sha "$sha" --arg ref "$REF" --arg b "$bsha" --arg t "$(iso "$(now)")" --argjson s "$sums" \
+    '.pushed = {sha: $sha, ref: $ref, bundle_sha256: $b, utc: $t, box_scripts_sha256: $s}'
+  event "$sid" pushed "$(jq -cn --arg s "$sha" '{sha: $s}')"
+  echo "pushed    $sha to $(describe_box); box tree clean"
+}
+
+# ----------------------------------------------------------------------------- upload
+
+# Only directories matching [upload].path_re (off when unset): typically the exact packages a
+# job needs and a box cannot rebuild byte for byte. Each must pass its manifest hash check
+# here ([upload].manifest_jq), its committed manifest must be unchanged, it must hold no
+# symlink, and every file's SHA-256 is checked again on the box.
+UPLOAD_CHECK_SCRIPT='set -euo pipefail
+cd "$VASTGPU_REPO_DIR"
+if command -v sha256sum >/dev/null; then S="sha256sum"; else S="shasum -a 256"; fi
+if ! out="$($S -c "$VASTGPU_BOX_DIR/uploads/$1" 2>&1)"; then echo "$out" | grep -v ": OK$"; exit 1; fi
+d="$(git status --porcelain --untracked-files=no)"
+if [ -n "$d" ]; then echo "box tree dirty after upload:"; echo "$d"; exit 1; fi
+echo "upload: $(wc -l < "$VASTGPU_BOX_DIR/uploads/$1" | tr -d " ") files, every sha256 matches"'
+
+cmd_upload() {
+  [[ ${#POS[@]} -ge 2 ]] || die "usage: $PROG upload --session S DIR... [--execute]"
+  local sid p problems pkgs=() up sums list nfiles bytes out ssha re man
+  re="$(cfg upload.path_re "")"; man="$(cfg upload.manifest manifest.json)"
+  [[ -n "$re" ]] || die "uploads are off: set [upload].path_re in $CONF to allow some directories"
+  sid="$(resolve_session "$SESSION")"
+  for p in "${POS[@]:1}"; do
+    p="${p%/}"
+    [[ "$p" =~ $re && "$p" != *..* ]] || die "$p: not an uploadable path ([upload].path_re = $re)"
+    [[ -d "$REPO/$p" && ! -L "$REPO/$p" ]] || die "$p: no such package directory under $REPO"
+    [[ -z "$(find "$REPO/$p" -type l)" ]] || die "$p: holds a symlink; upload real files only"
+    problems="$(verify_manifest "$REPO/$p")"
+    [[ -z "$problems" ]] || die "$p: manifest hash check failed:"$'\n'"$problems"
+    if gitr ls-files --error-unmatch "$p/$man" >/dev/null 2>&1; then
+      gitr diff --quiet HEAD -- "$p/$man" || die "$p/$man differs from the committed one"
+    fi
+    pkgs+=("$p")
+  done
+  up="$(sdir "$sid")/uploads"; mkdir -p "$up"
+  sums="$up/upload-$(stamp).sha256"; list="$sums.files"
+  (cd "$REPO" && for p in "${pkgs[@]}"; do find "$p" -type f; done | LC_ALL=C sort) > "$list"
+  (cd "$REPO" && while IFS= read -r f; do shasum -a 256 "$f"; done < "$list") > "$sums"
+  nfiles="$(wc -l < "$list" | tr -d ' ')"
+  bytes="$(cd "$REPO" && while IFS= read -r f; do wc -c < "$f"; done < "$list" | awk '{ s += $1 } END { print s + 0 }')"
+  ssha="$(sha256 "$sums")"
+  if [[ -n "$EXECUTE" || -n "$MOCK" ]]; then box_init "$sid"; else BOX_R="$BOX_ROOT_CFG"; box_paths; fi
+  echo "plan      upload ${pkgs[*]} ($nfiles files, $(awk -v b="$bytes" 'BEGIN { printf "%.2f", b / 1e9 }') GB) -> $BOX_REPO/ on the box"
+  echo "          (rsync; then sha256 -c of every file on the box against $sums, and a clean box tree)"
+  if [[ -z "$EXECUTE" ]]; then echo "PLAN ONLY. Re-run with --execute."; return 0; fi
+  running_session "$sid"
+  box_push_tree "$list" "$REPO" "$BOX_REPO"
+  box_upload "$BOX_DIR/uploads" "$sums"
+  out="$(box_bash "$UPLOAD_CHECK_SCRIPT" "$(basename "$sums")")" || die "upload: the box check failed:"$'\n'"$out"
+  echo "$out"
+  sset "$sid" --argjson p "$(json_array "${pkgs[@]}")" --arg t "$(iso "$(now)")" --argjson n "$nfiles" \
+    --argjson b "$bytes" --arg s "$ssha" --arg f "$(basename "$sums")" \
+    '.uploads += [{paths: $p, files: $n, bytes: $b, sums_file: $f, sums_sha256: $s, utc: $t}]'
+  event "$sid" uploaded "$(jq -cn --argjson p "$(json_array "${pkgs[@]}")" '{paths: $p}')"
+  echo "uploaded  ${pkgs[*]} to $(describe_box)"
+}
+
+# ----------------------------------------------------------------------------- jobs on the box
+
+HEARTBEAT_SCRIPT='c="$VASTGPU_BOX_DIR/current"; if [ -f "$c/heartbeat.json" ]; then cat "$c/heartbeat.json"; else echo "{}"; fi'
+TAIL_SCRIPT='c="$VASTGPU_BOX_DIR/current"; if [ -f "$c/job.log" ]; then tail -n "$1" "$c/job.log"; else echo "(no job log yet)"; fi'
+
+heartbeat() { local h; h="$(box_bash "$HEARTBEAT_SCRIPT" 2>/dev/null)" || return 0; jq -c . 2>/dev/null <<<"$h" || true; }
+
+start_job() {  # start_job SID NAME WORKDIR CMD ENV-JSON
+  local sid="$1" name="$2" jf out
+  jf="$(sdir "$sid")/jobs/$name.sh"
+  mkdir -p "$(dirname "$jf")"
+  { echo "# generated by vastgpu; runs under box/run.sh"
+    jq -r 'to_entries[] | "export \(.key)=\(.value | tostring | @sh)"' <<<"$5"
+    printf '%s\n' "$4"; } > "$jf"
+  box_upload "$BOX_DIR/jobs" "$jf"
+  out="$(box_bash 'bash "$VASTGPU_BOX_DIR/bin/run.sh" start "$@"' \
+         --name "$name" --session "$sid" --workdir "$3" --cmd-file "$BOX_DIR/jobs/$name.sh")" || die "box run.sh failed: $out"
+  echo "$out"
+  sset "$sid" --arg j "$name" --arg t "$(iso "$(now)")" '.jobs_run += [{job: $j, started_utc: $t}]'
+  event "$sid" job_started "$(jq -cn --arg j "$name" '{job: $j}')"
+}
+
+wait_job() {  # wait_job NAME MINUTES -> the job's exit code
+  local t0 hb
+  t0="$(date +%s)"
+  while (( $(date +%s) - t0 < $2 * 60 )); do
+    hb="$(heartbeat)"
+    if jq -e --arg n "$1" '.job == $n and .done == true' >/dev/null 2>&1 <<<"${hb:-{\}}"; then
+      box_bash "$TAIL_SCRIPT" 15 || true
+      echo "job $1: exit $(jq -r .exit_code <<<"$hb")"
+      return "$(jq -r '.exit_code // 0' <<<"$hb")"
+    fi
+    if [[ -n "$MOCK" ]]; then sleep 1; else sleep 30; fi
+  done
+  echo "job $1: still running after $2 min (it keeps running; see '$PROG status')"
+}
+
+subst() {  # subst TEMPLATE NAME=VALUE...: replace each {NAME} with the shell-quoted VALUE
+  local t="$1" kv; shift
+  for kv in "$@"; do t="${t//"{${kv%%=*}}"/$(printf '%q' "${kv#*=}")}"; done
+  printf '%s' "$t"
+}
+
+cmd_setup() {
+  local sid script stages expect field sha args cmd
+  sid="$(resolve_session "$SESSION")"
+  script="$(cfg setup.script "")"
+  [[ -n "$script" ]] || die "no [setup].script in $CONF: nothing to set up (jobs can run without it)"
+  stages="${STAGES:-$(cfg setup.stages "")}"
+  expect="$EXPECT"; field="$(cfg setup.expect_field "")"
+  [[ -n "$expect" || -z "$field" ]] || expect="$(jobv "$(sget "$sid" '.jobs[0]')" "$field" "")"
+  [[ -n "$expect" ]] || expect="$(cfg setup.expect_default "")"
+  sha="$(sget "$sid" .pushed.sha)"; sha="${sha:-<pushed sha>}"
+  args="$(subst "$(cfg setup.args "")" "stages=$stages" "expect=$expect" "sha=$sha" "session=$sid")"
+  cmd="bash \"\$VASTGPU_BOX_DIR/bin/$(basename "$script")\"${args:+ $args}"
+  echo "plan      on the box, as job 'setup' (tmux, log, heartbeat): $cmd"
+  printf '%s\n' "$(cfg setup.describe "")" | sed '/^[[:space:]]*$/d; s/^/          /'
+  if [[ -z "$EXECUTE" ]]; then echo "PLAN ONLY. Re-run with --execute (box time reserved: $(cfg setup.hours 1) h)."; return 0; fi
+  running_session "$sid"; box_init "$sid"
+  start_job "$sid" setup . "$cmd" '{}'
+  sset "$sid" --argjson m "$(cfg setup.stall_min 60)" '.stall_min = $m'
+  if [[ "${WAIT_MIN:-0}" != 0 ]]; then wait_job setup "$WAIT_MIN"; fi
+}
+
+cmd_run() {
+  [[ ${#POS[@]} -ge 2 ]] || die "usage: $PROG run JOB [--session S] [--resume] [--execute]"
+  local name="${POS[1]}" sid cmd about
+  check_job "$name"
+  if [[ -n "$RESUME" ]]; then cmd="$(jobv "$name" resume_cmd "")"; [[ -n "$cmd" ]] || die "job $name has no resume_cmd"
+  else cmd="$(jobv "$name" cmd)"; fi
+  sid="$(resolve_session "$SESSION")"
+  jq -e --arg j "$name" '.jobs | any(.[]; . == $j)' "$(sfile "$sid")" >/dev/null ||
+    echo "warning: job $name was not planned for session $sid (planned: $(sget "$sid" '.jobs | join(", ")'))"
+  about="$(jobv "$name" about "")"
+  [[ -n "$about" ]] || about="$(jq -r --arg n "$name" '[.["jobs.\($n).wp"], .["jobs.\($n).hardware"]] | map(select(. != null)) | join(", ")' "$TMPD/jobs.json")"
+  echo "plan      job $name${about:+ ($about)} in $(jobv "$name" workdir .):"
+  printf '%s\n' "$cmd" | sed '/^[[:space:]]*$/d; s/^/            /'
+  echo "          expected $(jobv "$name" expected_hours ?) h, ceiling $(jobv "$name" max_hours ?) h; log $RUNS_REL/$sid/jobs/$name/job.log on the box"
+  if [[ -z "$EXECUTE" ]]; then echo "PLAN ONLY. Re-run with --execute."; return 0; fi
+  running_session "$sid"; box_init "$sid"
+  start_job "$sid" "$name" "$(jobv "$name" workdir .)" "$cmd" "$(jq -c '. // {}' <<<"$(jobj "$name" env)")"
+  sset "$sid" --argjson m "$(jobv "$name" stall_min 0)" '.stall_min = $m'
+  if [[ "${WAIT_MIN:-0}" != 0 ]]; then wait_job "$name" "$WAIT_MIN"; fi
+}
+
+# ----------------------------------------------------------------------------- cost and guard
+
+# The guard's decision and the cost estimate, in one jq program so `status`, `down` and
+# `guard` agree. Accrued cost = max(dph_total x elapsed, credit drop since `up`); the drop
+# also counts bandwidth. An estimate: the Vast billing page is the record.
+JQ_GUARD='
+. as $in | $in.s as $s | $in.now as $now
+| ($s.instance.dph_total // $s.offer.dph_total | tonumber) as $dph
+| ($s.start_epoch // $now) as $start
+| ([0, $now - $start] | max) as $el
+| ($dph * $el / 3600) as $est
+| (if $in.credit != null and $s.credit_at_up != null then $s.credit_at_up - $in.credit else null end) as $drop
+| ([$est, ($drop // 0)] | max) as $cost
+| (if ($in.hb | type) == "object" and $in.hb.seq != null then $in.hb else null end) as $hb
+| (if $hb then [$hb.job, $hb.seq, $hb.done] else null end) as $key
+| ($in.st // {}
+   | if $key != null and $key != (.last_key // null)
+     then .last_key = $key | .last_change = $now
+          | (if $hb.log_bytes != .log_bytes then .log_bytes = $hb.log_bytes | .log_change = $now else . end)
+     else . end
+   | .last_change //= $now | .log_change //= $now) as $st
+| ($hb != null and $hb.done == true) as $done
+| (if $st.last_key then $in.stale else ([$in.stale, 60] | max) end) as $limit
+| ($s.pulled.epoch // 0) as $pulled
+| ($s.stall_min // 0) as $stall
+| def m($x): ($x / 60 | floor);
+  {st: $st, cost: $cost,
+   text: "$\($cost * 100 | round / 100) (dph \($dph) x \($el / 36 | round / 100) h = $\($est * 100 | round / 100)\(if $drop != null then "; credit drop $\($drop * 100 | round / 100)" else "" end))",
+   reason: (
+     if $cost >= $s.cap_usd then "accrued cost $\($cost * 100 | round / 100) reached the session cap $\($s.cap_usd)"
+     elif $el / 3600 >= $s.max_hours then "instance has run \($el / 36 | round / 100) h, the session ceiling is \($s.max_hours) h"
+     elif ($done | not) and $now - $st.last_change >= $limit * 60 then "no new heartbeat for \(m($now - $st.last_change)) min (box, SSH or job runner dead)"
+     elif $hb != null and ($done | not) and $stall > 0 and $now - $st.log_change >= $stall * 60 then "job \($hb.job) log has not grown for \(m($now - $st.log_change)) min"
+     elif $done and $in.idle > 0 and $pulled > 0 and $pulled >= $st.last_change and $now - $pulled >= $in.idle * 60 then "job done and outputs pulled \(m($now - $pulled)) min ago, but the instance is still up"
+     else null end)}'
+
+accrued_json() {  # accrued_json SID CREDIT -> {cost, text, ...}
+  jq -n --slurpfile s "$(sfile "$1")" --argjson now "$(now)" --argjson c "${2:-null}" \
+    '{s: $s[0], st: {}, credit: $c, hb: null, stale: 1e9, idle: 0, now: $now}' | jq "$JQ_GUARD"
+}
+
+cmd_status() {
+  local sid iid inst cr t
+  sid="$(resolve_session "$SESSION")"
+  echo "session   $sid  status $(sget "$sid" .status)  jobs $(sget "$sid" '.jobs | join(", ")')"
+  iid="$(sget "$sid" .instance_id)"; [[ -n "$iid" ]] || return 0
+  inst="$(show_instance "$iid")"
+  if [[ -z "$inst" ]]; then echo "instance  $iid: gone"; return 0; fi
+  cr="$(credit)"
+  jq -r '"instance  \(.id)  \(.actual_status)  \(.gpu_name)  \(.status_msg // "")"' <<<"$inst"
+  echo "cost      $(accrued_json "$sid" "$cr" | jq -r .text); cap \$$(sget "$sid" .cap_usd); credit \$$(fmt2 "$cr")"
+  t="$(ssh_target <<<"$inst")"
+  [[ -z "$t" ]] || echo "ssh       ssh -i $(cfg auth.ssh_key) -o UserKnownHostsFile=$(cfg auth.known_hosts) -p ${t#* } $SSH_USER@${t% *}"
+  if [[ "$(jq -r .actual_status <<<"$inst")" == running && -n "$(sget "$sid" .pushed.sha)" ]]; then
+    box_init "$sid"
+    local hb; hb="$(heartbeat)"
+    echo "heartbeat ${hb:-(none yet)}"
+    box_bash "$TAIL_SCRIPT" "$LINES" || true
+  fi
+}
+
+cmd_guard() {
+  local sid stale idle interval stp inst cr hb hbj res reason iid
+  sid="$(resolve_session "$SESSION")"
+  stale="${STALE_MIN:-$(cfg guard.stale_min)}"; idle="${IDLE_MIN:-$(cfg guard.idle_min 45)}"; interval="${INTERVAL_S:-$(cfg guard.interval_s)}"
+  stp="$(sdir "$sid")/guard_state.json"
+  echo "guard     session $sid: stale $stale min, idle-after-pull $idle min, every $interval s, $([[ -n "$EXECUTE" ]] && echo 'WILL DESTROY' || echo 'DRY RUN (reports only)')"
+  while :; do
+    iid="$(sget "$sid" .instance_id)"
+    if [[ -z "$iid" || "$(sget "$sid" .status)" == destroyed ]]; then echo "$(iso "$(now)") session $sid: no live instance; guard exits"; return 0; fi
+    inst="$(show_instance "$iid")"
+    if [[ -z "$inst" ]]; then
+      echo "$(iso "$(now)") instance $iid is gone"
+      sset "$sid" '.status = "destroyed"'; event "$sid" gone_seen_by_guard
+      return 0
+    fi
+    cr="$(credit)"; hb=""
+    if [[ -n "$(sget "$sid" .pushed.sha)" && "$(jq -r .actual_status <<<"$inst")" == running ]]; then box_init "$sid"; hb="$(heartbeat)"; fi
+    [[ -f "$stp" ]] || echo '{}' > "$stp"
+    res="$(jq -n --slurpfile s "$(sfile "$sid")" --slurpfile st "$stp" --argjson c "$cr" --argjson hb "${hb:-null}" \
+           --argjson now "$(now)" --argjson stale "$stale" --argjson idle "$idle" \
+           '{s: ($s[0] + {instance: (($s[0].instance // {}) + {dph_total: '"$(jq '.dph_total' <<<"$inst")"'})}),
+             st: $st[0], credit: $c, hb: $hb, stale: $stale, idle: $idle, now: $now}' | jq "$JQ_GUARD")"
+    jq '.st' <<<"$res" > "$stp"
+    # Not ${hb:-{\}}: bash 3.2 keeps the backslash, and jq then fails on "{\}" (no heartbeat yet).
+    hbj="${hb:-null}"
+    echo "$(iso "$(now)") $(jq -r .actual_status <<<"$inst") cost $(jq -r .text <<<"$res") job $(jq -r '.job // "-"' <<<"$hbj") seq $(jq -r '.seq // "-"' <<<"$hbj") done $(jq -r '.done // "-"' <<<"$hbj")"
+    reason="$(jq -r '.reason // empty' <<<"$res")"
+    if [[ -n "$reason" ]]; then
+      if [[ -z "$EXECUTE" ]]; then
+        echo "WOULD DESTROY: $reason"
+        [[ -z "$ONCE" ]] || return $EXIT_WOULD
+      else
+        echo "DESTROYING: $reason"
+        destroy "$sid" "guard: $reason"
+        return $EXIT_DESTROYED
+      fi
+    fi
+    [[ -z "$ONCE" ]] || return 0
+    sleep "$interval"
+  done
+}
+
+# Hidden, for tests: the guard decision on a JSON input {s, st, credit, hb, stale, idle, now}.
+cmd__guard_decide() { jq "$JQ_GUARD"; }
+
+# ----------------------------------------------------------------------------- pull
+
+SUMS_SCRIPT='set -euo pipefail
+if command -v sha256sum >/dev/null; then S="sha256sum"; else S="shasum -a 256"; fi
+cd "$VASTGPU_REPO_DIR"
+for p in "$@"; do
+  if [ -e "$p" ]; then find "$p" -type f -print0 | sort -z | xargs -0 $S | sed "s/^/repo /"
+  else echo "missing $p"; fi
+done
+cd "$VASTGPU_BOX_DIR"
+if [ -f journal.jsonl ]; then $S journal.jsonl | sed "s/^/box /"; fi'
+
+verify_manifest() {  # verify_manifest DIR: prints one line per problem; nothing when [upload].manifest_jq is unset
+  local pkg="$1" rel want prog man pairs
+  prog="$(cfg upload.manifest_jq "")"; [[ -n "$prog" ]] || return 0
+  man="$(cfg upload.manifest manifest.json)"
+  [[ -f "$pkg/$man" ]] || { echo "$pkg/$man: missing"; return 0; }
+  pairs="$(jq -r "$prog"' | .[] | @tsv' "$pkg/$man")" || { echo "$pkg/$man: [upload].manifest_jq failed"; return 0; }
+  [[ -n "$pairs" ]] || { echo "$pkg: $man names no hashed files"; return 0; }
+  while IFS=$'\t' read -r rel want; do
+    if [[ "$rel" == /* || "$rel" == *..* ]]; then echo "$pkg/$rel: path leaves the directory"
+    elif [[ ! -f "$pkg/$rel" ]]; then echo "$pkg/$rel: missing"
+    elif [[ "$(sha256 "$pkg/$rel")" != "$want" ]]; then echo "$pkg/$rel: sha256 differs from $man"; fi
+  done <<<"$pairs"
+}
+
+cmd_pull() {
+  local sid names=() n o outputs=() pkgs=() verify=() sd prefix pat
+  sid="$(resolve_session "$SESSION")"; sd="$(sdir "$sid")"
+  if [[ ${#JOB_ARGS[@]} -gt 0 ]]; then names=("${JOB_ARGS[@]}")
+  else
+    while IFS= read -r n; do [[ -n "$n" ]] && names+=("$n"); done < <(jq -r '[.jobs_run[]?.job | select(. != "setup")] | unique[]' "$(sfile "$sid")")
+    [[ ${#names[@]} -gt 0 ]] || while IFS= read -r n; do [[ -n "$n" ]] && names+=("$n"); done < <(jq -r '.jobs[]' "$(sfile "$sid")")
+  fi
+  outputs=("$RUNS_REL/$sid")
+  for n in ${names[@]+"${names[@]}"}; do
+    check_job "$n"
+    while IFS= read -r o; do [[ -n "$o" ]] && outputs+=("${o//\{session\}/$sid}"); done < <(jq -r --arg k "jobs.$n.outputs" '.[$k] // [] | .[]' "$TMPD/jobs.json")
+    while IFS= read -r o; do [[ -n "$o" ]] && pkgs+=("$o"); done < <(job_list "$n" packages ct06)
+    while IFS= read -r o; do [[ -n "$o" ]] && verify+=("$o"); done < <(jq -r --arg k "jobs.$n.verify" '.[$k] // [] | .[]' "$TMPD/jobs.json")
+  done
+  outputs=($(printf '%s\n' "${outputs[@]}" | awk '!seen[$0]++'))
+  for o in "${outputs[@]}"; do
+    [[ "$o" != /* && "$o" != *..* && "$o" != *.cache* ]] || die "refusing to pull '$o': absolute, '..' or a cache"
+    while IFS= read -r pat; do
+      # shellcheck disable=SC2053  # a glob on purpose
+      [[ -z "$pat" || "$o" != $pat ]] || die "refusing to pull '$o': it matches [pull].refuse '$pat'"
+    done < <(cfg_list pull.refuse)
+  done
+  echo "plan      on the box: sha256 of every file under ${outputs[*]} and the journal"
+  echo "          rsync them back ($RUNS_REL/$sid/ -> $RUNS/$sid/box/; others to the same path here), verify every hash;"
+  echo "          manifest hashes of ${pkgs[*]:-(no package)}"
+  if [[ -z "$EXECUTE" ]]; then echo "PLAN ONLY. Re-run with --execute (bandwidth is billed per GB at the host's rate)."; return 0; fi
+  running_session "$sid"; box_init "$sid"
+  for o in ${pkgs[@]+"${pkgs[@]}"}; do
+    [[ ! -e "$REPO/$o" || -n "$FORCE" ]] || die "$o already exists here; move it away or pass --force to overwrite"
+  done
+  local out; out="$(box_bash "$SUMS_SCRIPT" "${outputs[@]}")" || die "pull: the box could not hash the outputs"
+  local missing; missing="$(sed -n 's/^missing //p' <<<"$out")"
+  [[ -z "$missing" || -n "$ALLOW_MISSING" ]] || die "outputs missing on the box: $(tr '\n' ' ' <<<"$missing")(pass --allow-missing to pull the rest)"
+  prefix="$RUNS_REL/$sid/"
+  local sums; sums="$(awk '($1 == "repo" || $1 == "box") && length($2) == 64 { w = $1; h = $2; p = substr($0, length(w) + length(h) + 4); print w "\t" h "\t" p }' <<<"$out")"
+  awk -F'\t' -v p="$prefix" '$1 == "repo" && index($3, p) != 1 { print $3 }' <<<"$sums" > "$sd/pull-repo.list"
+  awk -F'\t' -v p="$prefix" '$1 == "repo" && index($3, p) == 1 { print substr($3, length(p) + 1) }' <<<"$sums" > "$sd/pull-session.list"
+  awk -F'\t' '$1 == "box" { print $3 }' <<<"$sums" > "$sd/pull-box.list"
+  [[ ! -s "$sd/pull-repo.list" ]] || box_rsync "$sd/pull-repo.list" "$BOX_REPO" "$REPO"
+  [[ ! -s "$sd/pull-session.list" ]] || box_rsync "$sd/pull-session.list" "$BOX_REPO/${prefix%/}" "$sd/box"
+  [[ ! -s "$sd/pull-box.list" ]] || box_rsync "$sd/pull-box.list" "$BOX_DIR" "$sd"
+  local bad="" w h p l nfiles=0
+  while IFS=$'\t' read -r w h p; do
+    [[ -n "$w" ]] || continue
+    nfiles=$((nfiles + 1))
+    if [[ "$w" == box ]]; then l="$sd/$p"; elif [[ "$p" == "$prefix"* ]]; then l="$sd/box/${p#"$prefix"}"; else l="$REPO/$p"; fi
+    if [[ ! -f "$l" || "$(sha256 "$l")" != "$h" ]]; then bad="$bad"$'\n'"  $l: sha256 differs from the box"; fi
+  done <<<"$sums"
+  for o in ${pkgs[@]+"${pkgs[@]}"}; do
+    p="$(verify_manifest "$REPO/$o")"; [[ -z "$p" ]] || bad="$bad"$'\n'"$(sed 's/^/  /' <<<"$p")"
+  done
+  jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {where: .[0], sha256: .[1], path: .[2]})' <<<"$sums" > "$sd/SHA256SUMS.json"
+  sset "$sid" --arg t "$(iso "$(now)")" --argjson e "$(now)" --argjson n "$nfiles" --argjson ok "$([[ -z "$bad" ]] && echo true || echo false)" \
+    --argjson outs "$(json_array "${outputs[@]}")" \
+    '.pulled = {utc: $t, epoch: $e, files: $n, outputs: $outs, ok: $ok}'
+  event "$sid" pulled "$(jq -cn --argjson n "$nfiles" '{files: $n}')"
+  if [[ -n "$bad" ]]; then echo "HASH CHECK FAILED:$bad"; return 1; fi
+  echo "pulled    $nfiles files; every sha256 matches the box${pkgs[*]:+; manifest hashes OK for ${pkgs[*]}}"
+  if [[ -f "$sd/journal.jsonl" ]]; then
+    if [[ -n "$(cfg journal.repo_path "")" ]]; then
+      echo "journal   $(grep -c . "$sd/journal.jsonl") line(s) in $sd/journal.jsonl: append them with '$PROG journal --session $sid --execute'"
+    else
+      echo "journal   $(grep -c . "$sd/journal.jsonl") line(s) in $sd/journal.jsonl (no [journal] in the config: they stay there)"
+    fi
+  fi
+  if [[ ${#verify[@]} -gt 0 ]]; then echo "next, here:"; printf '  %s\n' "${verify[@]}"; fi
+}
+
+# The journal: jobs append JSON lines to $VASTGPU_JOURNAL on the box (an audit trail that must
+# not dirty the checkout); `pull` brings the file back and `journal` appends the new lines,
+# unchanged, to [journal].repo_path, refusing any line whose [journal].id_field is already there.
+cmd_journal() {
+  local sid src dest rel idf new=0 line tid chk msg
+  rel="$(cfg journal.repo_path "")"; [[ -n "$rel" ]] || die "no [journal].repo_path in $CONF"
+  idf="$(cfg journal.id_field id)"
+  sid="$(resolve_session "$SESSION")"; src="$(sdir "$sid")/journal.jsonl"; dest="$REPO/$rel"
+  [[ -f "$src" ]] || { echo "session $sid: no journal lines were pulled (nothing to append)"; return 0; }
+  while IFS= read -r line; do
+    [[ -n "${line//[[:space:]]/}" ]] || continue
+    tid="$(jq -r --arg f "$idf" '.[$f] // empty' <<<"$line")" || die "$src: a line is not JSON"
+    [[ -n "$tid" ]] || die "$src: a line has no $idf: ${line:0:120}"
+    if [[ -f "$dest" ]] && jq -e --arg f "$idf" --arg t "$tid" 'select(.[$f] == $t)' "$dest" >/dev/null 2>&1; then
+      die "$tid is already in $rel: these lines were appended before"
+    fi
+    new=$((new + 1))
+  done < "$src"
+  chk="$(cfg journal.check_cmd "")"; msg="$(cfg journal.commit_msg "journal lines from GPU session {session}")"
+  echo "plan      append $new line(s) unchanged from $src to $rel${chk:+, then:}"
+  [[ -z "$chk" ]] || echo "          $chk"
+  echo "          git commit -m '${msg//\{session\}/$sid}' $rel"
+  if [[ -z "$EXECUTE" ]]; then echo "PLAN ONLY. Re-run with --execute."; return 0; fi
+  mkdir -p "$(dirname "$dest")"
+  grep -v '^[[:space:]]*$' "$src" >> "$dest"
+  echo "appended  $new line(s); run the check and commit them on their own"
+}
+
+# ----------------------------------------------------------------------------- dispatch
+
+# Hidden, for tests: the TOML reader, the box-side scripts, the manifest check.
+cmd__toml() { toml2json "${POS[1]:?file}"; }
+cmd__script() { case "${POS[1]:-}" in push) printf '%s\n' "$PUSH_SCRIPT" ;; sums) printf '%s\n' "$SUMS_SCRIPT" ;; onstart) onstart_text ;; *) die "_script push|sums|onstart" ;; esac; }
+cmd__manifest() { local r; r="$(verify_manifest "${POS[1]:?dir}")"; [[ -z "$r" ]] || { echo "$r"; return 1; }; echo "manifest: ok"; }
+
+case "$CMD" in
+  _guard_decide|_toml) "cmd_${CMD}" ;;     # need no project
+  offers|up|push|upload|setup|run|status|pull|journal|down|guard|list|whoami|_script|_manifest) load_project; "cmd_${CMD}" ;;
+  *) die "unknown command '$CMD' (see --help)" ;;
+esac

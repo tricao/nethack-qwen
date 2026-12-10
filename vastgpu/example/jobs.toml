@@ -1,0 +1,47 @@
+# Example vastgpu jobs file. `vastgpu run <job>` runs `cmd` with bash in tmux on the box, in
+# `workdir` under the checkout. Fields:
+#   about             one line shown in plans (optional)
+#   gpu_names         Vast gpu_name values (spaces as underscores) the offer search allows; [] = any
+#   min_vram_gb       per-GPU memory floor for the offer search
+#   workdir, cmd      where and what; $VASTGPU_SESSION and the rest of the layout are set
+#   resume_cmd        what `run --resume` runs instead (optional)
+#   env               extra environment (no secrets, ever)
+#   expected_hours    estimate, informational
+#   max_hours         hard ceiling: guard and the in-box dead-man destroy the box after
+#                     max_hours (+ [setup].hours) + [budget].deadman_margin_hours
+#   stall_min         guard destroys the box when the job log has not grown for this long (0 = off)
+#   outputs           repo-relative paths `pull` brings back and hash-checks; {session} is replaced
+#   packages          outputs whose manifest hashes `pull` verifies ([upload].manifest_jq)
+#   verify            commands `pull` prints to run here afterwards (never run on the box)
+#   <anything else>   ignored by the tool; [setup].expect_field may read one
+
+schema_version = "1.0.0"
+
+[jobs.smoke]
+about = "CUDA visible, nothing produced"
+gpu_names = []
+min_vram_gb = 16
+workdir = "."
+cmd = '''
+set -euo pipefail
+nvidia-smi
+echo "smoke: PASS"
+'''
+expected_hours = 0.1
+max_hours = 1
+stall_min = 30
+outputs = ["runs/gpu/{session}"]
+
+[jobs.train]
+about = "train the model and package it"
+gpu_names = ["A100_SXM4", "A100_PCIE"]
+min_vram_gb = 40
+workdir = "."
+cmd = "python train.py --out models/model/1.0.0"
+resume_cmd = "python train.py --out models/model/1.0.0 --resume"
+expected_hours = 5.0
+max_hours = 9
+stall_min = 240
+outputs = ["models/model/1.0.0", "runs/gpu/{session}"]
+packages = ["models/model/1.0.0"]
+verify = ["python check_model.py models/model/1.0.0"]

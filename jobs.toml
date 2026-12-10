@@ -1,0 +1,66 @@
+# nethack-qwen GPU jobs (vastgpu; field reference in vastgpu/example/jobs.toml).
+schema_version = "1.0.0"
+
+[jobs.smoke]
+about = "CUDA visible on the rented GPU"
+gpu_names = ["H100_SXM", "H100_PCIE", "H100_NVL", "A100_SXM4", "A100_PCIE"]
+min_vram_gb = 80
+workdir = "."
+cmd = '''
+set -euo pipefail
+nvidia-smi
+echo "smoke: PASS"
+'''
+expected_hours = 0.2
+max_hours = 1
+stall_min = 30
+outputs = ["runs/gpu/{session}"]
+
+[jobs.timing]
+about = "30 training steps + a full export: measures speed and proves the GGUF pipeline before the real run"
+gpu_names = ["H100_SXM", "H100_PCIE", "H100_NVL", "A100_SXM4", "A100_PCIE"]
+min_vram_gb = 80
+workdir = "."
+cmd = '''
+set -euo pipefail
+out="runs/gpu/$VASTGPU_SESSION/timing"
+"$TRAIN_PY" gpu/train.py --data datasets/sft/1.0.0 --out "$out" --max-steps 30 --eval-every 0
+gpu/export.sh "$out" adapter
+"$CONVERT_PY" - "$out/nethack-qwen-q4_k_m.gguf" <<'PY'
+import sys; sys.path.insert(0, __import__("os").environ["LLAMA_CPP_DIR"] + "/gguf-py")
+import gguf
+r = gguf.GGUFReader(sys.argv[1])
+assert len(r.tensors) > 100, len(r.tensors)
+print(f"timing: GGUF reads back: {len(r.tensors)} tensors, {len(r.fields)} metadata fields")
+PY
+sha256sum "$out/nethack-qwen-q4_k_m.gguf" > "$out/gguf.sha256"
+du -b "$out/nethack-qwen-q4_k_m.gguf" > "$out/gguf.size"
+rm -rf "$out/nethack-qwen-q4_k_m.gguf" "$out/adapter" "$out/adapter-best"   # keep the pull small
+echo "timing: PASS"
+'''
+expected_hours = 0.5
+max_hours = 1
+stall_min = 30
+outputs = ["runs/gpu/{session}"]
+
+[jobs.train]
+about = "LoRA fine-tune Qwen3-4B-Instruct-2507 (2 epochs), then merge + GGUF Q4_K_M for Ollama"
+gpu_names = ["H100_SXM", "H100_PCIE", "H100_NVL", "A100_SXM4", "A100_PCIE"]
+min_vram_gb = 80
+workdir = "."
+cmd = '''
+set -euo pipefail
+"$TRAIN_PY" gpu/train.py --data datasets/sft/1.0.0 --out models/nethack-qwen/1.0.0
+gpu/export.sh models/nethack-qwen/1.0.0 adapter
+'''
+resume_cmd = '''
+set -euo pipefail
+"$TRAIN_PY" gpu/train.py --data datasets/sft/1.0.0 --out models/nethack-qwen/1.0.0 --resume
+gpu/export.sh models/nethack-qwen/1.0.0 adapter
+'''
+expected_hours = 7.0           # A100 estimate for 2 epochs until the timing job measures it; use fewer epochs if slower
+max_hours = 8
+stall_min = 60
+outputs = ["models/nethack-qwen/1.0.0", "runs/gpu/{session}"]
+packages = ["models/nethack-qwen/1.0.0"]
+verify = ["gpu/ollama_create.sh models/nethack-qwen/1.0.0 nethack-qwen:1.0.0"]

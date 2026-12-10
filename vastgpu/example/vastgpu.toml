@@ -1,0 +1,86 @@
+# Example vastgpu config for a project called "demo". Copy it to your repo root as
+# vastgpu.toml (or anywhere, and pass --config), then change [project], [setup] and the
+# limits. The tool's tests run against this file, so it stays valid. No secrets here: the
+# API key is read from the environment variable named in [auth].
+
+schema_version = "2.0.0"
+
+[project]
+name = "demo"                    # box checkout /workspace/demo, tool dir /workspace/demo-box, label demo-<session>
+runs_dir = "runs/gpu"            # local session records, and job outputs in the box checkout: GITIGNORE IT
+jobs = "jobs.toml"               # relative to this file
+key_help = "export VASTGPU_KEY in your shell profile; see the README, 'API key'"
+
+[cli]
+# The official Vast CLI, pinned, run through `uvx` in its own cached env. --exclude-newer
+# freezes its transitive dependencies at the release date. Re-pin deliberately.
+package = "vastai"
+version = "1.12.0"
+wheel_sha256 = "9623334b4c71bb2e5738576e90f52d09514a3f47f109b415a9835f144bc26b4e"
+exclude_newer = "2026-11-25T00:00:00Z"
+env = { VASTAI_NO_UPDATE_CHECK = "1" }
+
+[auth]
+api_key_env = "VASTGPU_KEY"              # the variable holding your Vast API key
+ssh_key = "~/.ssh/vastgpu_ed25519"       # its public half is registered at Vast
+known_hosts = "~/.ssh/vastgpu_known_hosts"  # separate file: rented boxes come and go
+
+[image]
+# Pin by digest. CUDA 13.0 runtime + cuDNN 9, Ubuntu 24.04 (needs a host driver >= 580).
+ref = "nvidia/cuda:13.0.3-cudnn-runtime-ubuntu24.04@sha256:14f6d08d1cd4a96effbfe3101d0b56326f552c199d05e4979ee0bd616df5811b"
+
+[offers]
+datacenter = true
+verified = true
+min_cuda = 13.0                # the highest CUDA the host driver supports
+cpu_arch = "amd64"
+min_reliability = 0.98
+max_inet_usd_per_gb = 0.05     # Vast bills bandwidth per byte at host rates
+regions = []                   # two-letter country codes; empty = any
+order = "dph"                  # cheapest first
+limit = 10
+
+[session]
+disk_gb = 150
+min_vcpu = 16
+min_ram_gb = 64
+ssh_user = "root"
+box_root = "/workspace"
+
+[budget]
+max_usd_per_hour = 2.00        # `up` refuses dearer offers
+session_cap_usd = 20.0         # `up` refuses a plan above it; `guard` destroys at it
+min_credit_after_usd = 5.0     # `up` refuses if credit - planned max cost falls below this
+deadman_margin_hours = 1.0     # in-box dead-man fires at the session's max_hours + this
+bandwidth_gb_est = 25          # per session, for the planned cost
+
+[guard]
+stale_min = 20                 # no new heartbeat for this long while a job runs -> destroy
+idle_min = 45                  # job done and outputs pulled this long ago, box still up -> destroy
+interval_s = 120
+
+[box]
+scripts = []                   # extra scripts for the box, sent to /workspace/demo-box/bin/
+job_env = "job_env.sh"         # sourced before every job
+
+[setup]
+script = "setup.sh"            # run by `setup` as a job; sent with the box scripts
+args = "--sha {sha}"           # {stages} {expect} {sha} {session} are filled in
+hours = 1                      # box time reserved for setup in max_hours
+stall_min = 60
+describe = '''
+apt packages; the project's toolchain; a release build; checks
+'''
+
+[upload]
+path_re = '^models/[A-Za-z0-9_]+/[0-9]+[.][0-9]+[.][0-9]+$'   # what `upload` may send; unset = off
+manifest = "manifest.json"
+manifest_jq = '[.files[] | [.file, .sha256]]'                 # -> [[file, sha256], ...]
+
+[pull]
+refuse = ["data/*"]
+
+[journal]
+repo_path = "gpu-journal.jsonl"
+id_field = "id"
+commit_msg = "journal lines from GPU session {session}"

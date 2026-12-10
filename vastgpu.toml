@@ -1,0 +1,80 @@
+# vastgpu config for nethack-qwen: fine-tune Qwen on the Claude games (see jobs.toml).
+# Run it through ./gpu.sh. No secrets here: the API key comes from VASTGPU_KEY (.env).
+
+schema_version = "2.0.0"
+
+[project]
+name = "nethack-qwen"             # box checkout /workspace/nethack-qwen, label nethack-qwen-<session>
+runs_dir = "runs/gpu"            # local session records, and job outputs in the box checkout: GITIGNORE IT
+jobs = "jobs.toml"               # relative to this file
+key_help = "export VASTGPU_KEY in your shell profile; see the README, 'API key'"
+
+[cli]
+# The official Vast CLI, pinned, run through `uvx` in its own cached env. --exclude-newer
+# freezes its transitive dependencies at the release date. Re-pin deliberately.
+package = "vastai"
+version = "1.12.0"
+wheel_sha256 = "9623334b4c71bb2e5738576e90f52d09514a3f47f109b415a9835f144bc26b4e"
+exclude_newer = "2026-11-25T00:00:00Z"
+env = { VASTAI_NO_UPDATE_CHECK = "1" }
+
+[auth]
+api_key_env = "VASTGPU_KEY"              # the variable holding your Vast API key
+ssh_key = "~/.ssh/vastgpu_ed25519"       # public half registered at Vast
+known_hosts = "~/.ssh/vastgpu_known_hosts"  # separate file: rented boxes come and go
+
+[image]
+# Pin by digest. CUDA 13.0 runtime + cuDNN 9, Ubuntu 24.04 (needs a host driver >= 580).
+ref = "nvidia/cuda:13.0.3-cudnn-runtime-ubuntu24.04@sha256:14f6d08d1cd4a96effbfe3101d0b56326f552c199d05e4979ee0bd616df5811b"
+
+[offers]
+datacenter = true
+verified = true
+min_cuda = 13.0                # the highest CUDA the host driver supports
+cpu_arch = "amd64"
+min_reliability = 0.98
+max_inet_usd_per_gb = 0.05     # Vast bills bandwidth per byte at host rates
+regions = []                   # two-letter country codes; empty = any
+order = "dph"                  # cheapest first
+limit = 10
+
+[session]
+disk_gb = 100
+min_vcpu = 16
+min_ram_gb = 48
+ssh_user = "root"
+box_root = "/workspace"
+
+[budget]
+max_usd_per_hour = 3.00        # `up` refuses dearer offers
+session_cap_usd = 25.0         # `up` refuses a plan above it; `guard` destroys at it
+min_credit_after_usd = 5.0     # `up` refuses if credit - planned max cost falls below this
+deadman_margin_hours = 1.0     # in-box dead-man fires at the session's max_hours + this
+bandwidth_gb_est = 15          # dataset up (~0.3 GB), GGUF back (~2.5 GB), box installs
+
+[guard]
+stale_min = 20                 # no new heartbeat for this long while a job runs -> destroy
+idle_min = 45                  # job done and outputs pulled this long ago, box still up -> destroy
+interval_s = 120
+
+[box]
+scripts = []
+job_env = "gpu/job_env.sh"     # sourced before every job
+
+[setup]
+script = "gpu/setup.sh"        # sent with the box scripts, run by `setup`
+args = "--sha {sha}"
+hours = 1                      # box time reserved for setup in max_hours
+stall_min = 45
+describe = '''
+apt packages; uv; training venv (gpu/requirements-train.txt); llama.cpp v1.1.1 (llama-quantize + converter venv);
+base model download; CUDA and bf16 checks
+'''
+
+[upload]
+path_re = '^datasets/sft/[0-9]+[.][0-9]+[.][0-9]+$'   # gpu/make_sft.py packages; nothing else goes up
+manifest = "manifest.json"
+manifest_jq = '[.files[] | [.file, .sha256]]'
+
+[pull]
+refuse = ["datasets/*", "runs/*.jsonl", "runs/*.state.json"]

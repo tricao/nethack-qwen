@@ -18,3 +18,6 @@ datasets/
 .idea/
 .DS_Store
 *.swp
+
+# trained models (pulled from the GPU box)
+models/

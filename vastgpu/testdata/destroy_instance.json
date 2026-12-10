@@ -1,0 +1,4 @@
+{
+  "_fixture": "WRITTEN BY HAND, not a recorded response. Shape: `vastai destroy instance <id> -y --raw` (vastai 1.12.0: DELETE /api/v0/instances/<id>/; the CLI checks rj.get('success')).",
+  "response": {"success": true}
+}

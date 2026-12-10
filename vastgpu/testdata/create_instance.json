@@ -1,0 +1,8 @@
+{
+  "_fixture": "WRITTEN BY HAND, not a recorded response. Shape: `vastai create instance <offer> ... --raw` (vastai 1.12.0: PUT /api/v0/asks/<offer>/; documented return {'success': True, 'new_contract': 7835610}; vastai/data/instance.py CreateInstanceResponse also has instance_api_key). The instance_api_key value is a fake placed here so the tests can check it never reaches session.json or the terminal.",
+  "response": {
+    "success": true,
+    "new_contract": 7835610,
+    "instance_api_key": "FIXTURE-INSTANCE-KEY-NOT-REAL"
+  }
+}
