@@ -105,9 +105,13 @@ def collate(items, pad_id, device):
 # ----------------------------------------------------------------------------- model
 
 def answer_logits(model, ids, mask, target):
-    """Logits only at the positions that predict answer tokens (flattened), and their targets."""
+    """Logits only at the positions that predict answer tokens (flattened), and their targets.
+
+    No attention mask: padding is only ever on the right, and causal attention never lets a real token
+    see a later position, so real positions come out exactly the same without it (tested). Passing the
+    mask makes PyTorch's SDPA fall back to its slow path that materializes every attention matrix."""
     base = model.get_base_model()
-    hidden = base.model(input_ids=ids, attention_mask=mask).last_hidden_state
+    hidden = base.model(input_ids=ids).last_hidden_state
     logits = base.lm_head(hidden[target]).float()
     labels = ids[:, 1:][target[:, :-1]]
     return logits, labels
@@ -157,7 +161,7 @@ def main():
     ap.add_argument("--micro", type=int, default=8, help="examples per forward pass")
     ap.add_argument("--lora-r", type=int, default=32)
     ap.add_argument("--lora-alpha", type=int, default=64)
-    ap.add_argument("--lora-dropout", type=float, default=0.05)
+    ap.add_argument("--lora-dropout", type=float, default=0.0, help="0 skips peft's dropout copy of every LoRA input (faster)")
     ap.add_argument("--warmup", type=float, default=0.03, help="fraction of steps")
     ap.add_argument("--eval-every", type=int, default=250, help="optimizer steps (0 = only at the end)")
     ap.add_argument("--eval-examples", type=int, default=1000, help="validation subset for periodic evals (all at the end)")

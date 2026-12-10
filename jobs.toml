@@ -74,11 +74,11 @@ cmd = '''
 set -uo pipefail
 b() { "$TRAIN_PY" gpu/train.py --data datasets/sft/1.0.0 --out "runs/gpu/$VASTGPU_SESSION/bench" --limit 1000 --bench 8 "$@" 2>&1 \
         | grep -E 'BENCH|Error|error:' || echo "BENCH failed: $*"; }
-b --micro 8 --lora-dropout 0.05                    # current settings
-b --micro 8 --lora-dropout 0
-b --micro 16 --lora-dropout 0
-b --micro 4 --lora-dropout 0 --no-grad-ckpt
-b --micro 8 --lora-dropout 0 --no-grad-ckpt
+b --micro 8                                       # (all: no attention mask, LoRA dropout 0)
+b --micro 16
+b --micro 2 --no-grad-ckpt
+b --micro 4 --no-grad-ckpt
+b --micro 8 --no-grad-ckpt
 echo "bench: done"
 '''
 expected_hours = 0.4
