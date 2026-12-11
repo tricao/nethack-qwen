@@ -848,6 +848,9 @@ def ask_model(model, messages, allowed, think, timeout=300):
 class Game:
     def __init__(self, seed, full_prompts=True):
         self.env = gym.make("NetHackScore-v0", actions=nh.ACTIONS, character="@", max_episode_steps=100_000)
+        # gym.make keeps max_episode_steps for its own TimeLimit wrapper, so NLE kept its default of 5000
+        # keypresses and force-quit long games. Lift NLE's own limit: only death (or the player) ends a game.
+        self.env.unwrapped._max_episode_steps = 10**9
         if seed is not None:
             self.env.unwrapped.seed(seed, seed, False)
         self.obs, _ = self.env.reset()
