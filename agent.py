@@ -829,12 +829,21 @@ def ask_model(model, messages, allowed, think, timeout=300):
     schema = decision_schema(allowed)
     body = {
         "model": model, "messages": messages, "stream": False, "format": schema, "think": think,
-        "options": {"temperature": 0.7, "num_ctx": 8192}, "keep_alive": "30m",
+        # num_predict caps a reply that never ends (a small model can loop inside the JSON until the timeout).
+        "options": {"temperature": 0.7, "num_ctx": 8192, "num_predict": 4096 if think else 1024}, "keep_alive": "30m",
     }
     req = urllib.request.Request(f"{OLLAMA_URL}/api/chat", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        resp = json.loads(r.read())
+    for attempt in range(3):  # a timeout or dropped connection retries instead of ending the game unsummarized
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                resp = json.loads(r.read())
+            break
+        except (TimeoutError, OSError) as e:  # urllib.error.URLError is an OSError
+            last_error = e
+    else:
+        return {"reason": f"(model call failed 3 times: {type(last_error).__name__})", "action": allowed[0],
+                "note": ""}, ""
     content = resp["message"]["content"]
     try:
         out = json.loads(content)
