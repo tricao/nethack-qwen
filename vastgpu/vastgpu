@@ -968,8 +968,11 @@ JQ_GUARD='
      then .last_key = $key | .last_change = $now
           | (if $hb.log_bytes != .log_bytes then .log_bytes = $hb.log_bytes | .log_change = $now else . end)
      else . end
+   # Remember whether the job finished: a heartbeat read that fails later (SSH hiccup) must
+   # not turn a finished job back into a silent one and get its unpulled box destroyed.
+   | (if $hb != null then .done = ($hb.done == true) else . end)
    | .last_change //= $now | .log_change //= $now) as $st
-| ($hb != null and $hb.done == true) as $done
+| ($st.done == true) as $done
 | (if $st.last_key then $in.stale else ([$in.stale, 60] | max) end) as $limit
 | ($s.pulled.epoch // 0) as $pulled
 | ($s.stall_min // 0) as $stall

@@ -396,6 +396,10 @@ t_guard_decisions() {
   st='{}'; local sp; sp="$(jq -c '.pulled = {epoch: 1000660}' <<<"$s")"                           # done, pulled, idle
   g 1000600 40 '{"job": "train", "seq": 9, "done": true, "log_bytes": 10}' "$sp"; eq "$R" none
   g $((1000600 + 51*60)) 40 '{"job": "train", "seq": 9, "done": true, "log_bytes": 10}' "$sp"; has "$R" "pulled"
+  st='{}'                                       # done but not pulled; later heartbeat reads fail: keep the box
+  g 1000000 40 '{"job": "train", "seq": 9, "done": true, "log_bytes": 10}'; eq "$R" none
+  g $((1000000 + 31*60)) 40 null; eq "$R" none
+  g $((1000000 + 300*60)) 40 null; has "$R" ceiling                     # the spend limits still apply
   st='{}'                                                                 # no job yet: an hour of grace
   g 1000000 40 '{}'; eq "$R" none
   g $((1000000 + 59*60)) 40 null; eq "$R" none
