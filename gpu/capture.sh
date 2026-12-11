@@ -18,16 +18,17 @@ interval="${INTERVAL_S:-600}"
 gpu=./gpu.sh
 ts() { date -u +%FT%TZ; }
 
-sid="$(ls -t runs/gpu | grep '^gpu-' | head -1)"
+sid="${SESSION:-$(ls -t runs/gpu | grep '^gpu-' | head -1)}"   # SESSION=... to pick one
 [[ -n "$sid" ]] || { echo "$(ts) capture: no session" >&2; exit 2; }
 backup="runs/gpu/$sid/backup/$run"; mkdir -p "$backup"
 key="$HOME/.ssh/vastgpu_ed25519"; kh="$HOME/.ssh/vastgpu_known_hosts"
 echo "$(ts) capture: session $sid, job $job, run $run, backups to $backup every ${interval}s"
 
-status_hb() {  # prints the heartbeat JSON (or nothing); sets HOSTPORT "host port"
-  local out; out="$($gpu status --session "$sid" 2>/dev/null)" || return 0
+read_status() {  # sets HB (heartbeat JSON or empty) and HOSTPORT ("host port"); not in a subshell
+  local out; HB=""; HOSTPORT=""
+  out="$($gpu status --session "$sid" 2>/dev/null)" || return 0
   HOSTPORT="$(sed -n 's/^ssh .* -p \([0-9]*\) [^@]*@\([^ ]*\).*/\2 \1/p' <<<"$out" | head -1)"
-  sed -n 's/^heartbeat //p' <<<"$out" | head -1 | jq -c 'select(type == "object")' 2>/dev/null
+  HB="$(sed -n 's/^heartbeat //p' <<<"$out" | head -1 | jq -c 'select(type == "object")' 2>/dev/null)"
 }
 
 backup_now() {
@@ -35,12 +36,13 @@ backup_now() {
   local host="${HOSTPORT% *}" port="${HOSTPORT#* }"
   rsync -a --timeout=120 -e "ssh -i $key -o UserKnownHostsFile=$kh -o BatchMode=yes -o ConnectTimeout=20 -p $port" \
     --include='/metrics.jsonl' --include='/train_config.json' --include='/adapter-best/***' --include='/checkpoint/***' \
-    --exclude='*' "root@$host:/workspace/nethack-qwen/$run/" "$backup/" 2>/dev/null &&
-    echo "$(ts) capture: backup ok ($(du -sh "$backup" | cut -f1); last metric: $(tail -1 "$backup/metrics.jsonl" 2>/dev/null | cut -c1-90))"
+    --exclude='*' "root@$host:/workspace/nethack-qwen/$run/" "$backup/" 2>/dev/null ||
+    { echo "$(ts) capture: backup failed (rsync exit $?)"; return 0; }
+  echo "$(ts) capture: backup ok ($(du -sh "$backup" | cut -f1); last metric: $(tail -1 "$backup/metrics.jsonl" 2>/dev/null | cut -c1-90))"
 }
 
 while :; do
-  hb="$(status_hb)"
+  read_status; hb="$HB"
   if [[ -z "$hb" ]]; then echo "$(ts) capture: no heartbeat this round"; sleep 60; continue; fi
   hj="$(jq -r '.job // ""' <<<"$hb")"; hd="$(jq -r '.done // false' <<<"$hb")"
   if [[ "$hj" == "$job" && "$hd" == true ]]; then break; fi
