@@ -37,7 +37,7 @@ backup_now() {
   rsync -a --timeout=120 -e "ssh -i $key -o UserKnownHostsFile=$kh -o BatchMode=yes -o ConnectTimeout=20 -p $port" \
     --include='/metrics.jsonl' --include='/train_config.json' --include='/adapter-best/***' --include='/checkpoint/***' \
     --exclude='*' "root@$host:/workspace/nethack-qwen/$run/" "$backup/" 2>/dev/null ||
-    { echo "$(ts) capture: backup failed (rsync exit $?)"; return 0; }
+    { local rc=$?; echo "$(ts) capture: backup failed (rsync exit $rc)"; return 0; }
   echo "$(ts) capture: backup ok ($(du -sh "$backup" | cut -f1); last metric: $(tail -1 "$backup/metrics.jsonl" 2>/dev/null | cut -c1-90))"
 }
 
