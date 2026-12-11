@@ -54,10 +54,15 @@ class GameServer:
             self.state["stairs2_from"] = len(self.state["actions"])
             self.save()
         stairs2_from = self.state["stairs2_from"]
+        if "item2_from" not in self.state:  # games from before the item-under-@ fix get it from their next move
+            self.state["item2_from"] = len(self.state["actions"])
+            self.save()
+        item2_from = self.state["item2_from"]
         self.sess = Session(self.state["seed"], full_prompts=full_from == 0)
         self.sess.tracker.nav_version = 2 if nav2_from == 0 else 1
         self.sess.more_fix = more2_from == 0
         self.sess.tracker.stairs2 = stairs2_from == 0
+        self.sess.tracker.item2 = item2_from == 0
         self.sess.tracker.safety = bool(self.state.get("safety", False))  # depth limit, healing prompt, monster facts
         for i, action in enumerate(self.state["actions"], 1):
             if nav2_from is not None and i - 1 == nav2_from:
@@ -68,6 +73,8 @@ class GameServer:
                 self.sess.more_fix = True
             if i - 1 == stairs2_from:
                 self.sess.tracker.stairs2 = True
+            if i - 1 == item2_from:
+                self.sess.tracker.item2 = True
             if self.sess.observe() is None:
                 break
             self.sess.act(action, self.state["notes"].get(str(i), ""), check=False)  # replay: rules may have changed since
@@ -79,6 +86,8 @@ class GameServer:
             self.sess.more_fix = True
         if len(self.state["actions"]) >= stairs2_from:
             self.sess.tracker.stairs2 = True
+        if len(self.state["actions"]) >= item2_from:
+            self.sess.tracker.item2 = True
         self.view = self.sess.observe()
 
     def save(self):
@@ -269,7 +278,7 @@ def main():
     if args.cmd == "new":
         if os.path.exists(state_path):
             sys.exit(f"ERROR: game {args.name!r} already exists")
-        json.dump({"seed": args.seed, "model": args.model, "actions": [], "notes": {}, "full_prompts_from": 0, "nav2_from": 0, "more2_from": 0, "stairs2_from": 0, "safety": True},
+        json.dump({"seed": args.seed, "model": args.model, "actions": [], "notes": {}, "full_prompts_from": 0, "nav2_from": 0, "more2_from": 0, "stairs2_from": 0, "item2_from": 0, "safety": True},
                   open(state_path, "w"))
         open(log_path, "w").close()
         from agent import SYSTEM_PROMPT_SMART

@@ -224,6 +224,7 @@ class Tracker:
     """Remembers things across steps that a single screen doesn't show."""
 
     stairs2 = True  # keep Mines and main-dungeon levels of the same depth apart (older games turn it on later)
+    item2 = True  # remember an item under @ while standing still (older games turn it on later)
     safety = True  # hard safety rules (depth limit, healing prompt) and monster facts; off for the old setup
 
     def __init__(self):
@@ -274,6 +275,7 @@ class Tracker:
         self.enter_level(depth, int(bl[23]))
         glyphs = obs["glyphs"]
         # Remember what the square under @ was before we stepped on it.
+        was_item, was_pos = self.item_here, getattr(self, "prev_pos", None)
         self.item_here = False
         self.corpse_here = False
         if self.prev_glyphs is not None and self.prev_depth == depth:
@@ -283,6 +285,10 @@ class Tracker:
             g = int(self.prev_glyphs[y, x])
             self.item_here = bool(nh.glyph_is_object(g) or nh.glyph_is_body(g))
             self.corpse_here = bool(nh.glyph_is_body(g))
+        if self.item2 and was_item and was_pos == (depth, x, y):
+            # Still on the same square: @ hides the pile, so the glyph check above can't see it any more.
+            self.item_here = b"nothing here" not in bytes(obs["message"]).lower()
+        self.prev_pos = (depth, x, y)
         self.prev_depth = depth
         for yy, xx in zip(*((glyphs >= nh.GLYPH_CMAP_OFF).nonzero())):
             c = cmap_at(glyphs, xx, yy)

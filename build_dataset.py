@@ -34,14 +34,16 @@ def replay_prompts(name):
     full_from, nav2_from = state.get("full_prompts_from"), state.get("nav2_from")
     more2_from = state.get("more2_from", len(state["actions"]))
     stairs2_from = state.get("stairs2_from", len(state["actions"]))
+    item2_from = state.get("item2_from", len(state["actions"]))
     sess = Session(state["seed"], full_prompts=full_from == 0)
     sess.tracker.nav_version = 2 if nav2_from == 0 else 1
     sess.more_fix = more2_from == 0
     sess.tracker.stairs2 = stairs2_from == 0
+    sess.tracker.item2 = item2_from == 0
     sess.tracker.safety = bool(state.get("safety", False))
     out = []
     try:
-        _replay_loop(state, sess, notes, out, full_from, nav2_from, more2_from, stairs2_from)
+        _replay_loop(state, sess, notes, out, full_from, nav2_from, more2_from, stairs2_from, item2_from)
         error = None
     except Exception as e:  # later moves no longer replay the same way: keep the moves before that point
         error = f"{type(e).__name__}: {e} (after {len(out)} moves)"
@@ -50,7 +52,7 @@ def replay_prompts(name):
     return out, bool(sess.game.done), sess.system_prompt, error
 
 
-def _replay_loop(state, sess, notes, out, full_from, nav2_from, more2_from, stairs2_from):
+def _replay_loop(state, sess, notes, out, full_from, nav2_from, more2_from, stairs2_from, item2_from):
     for i, action in enumerate(state["actions"], 1):
         if nav2_from is not None and i - 1 == nav2_from:
             sess.tracker.nav_version = 2
@@ -60,6 +62,8 @@ def _replay_loop(state, sess, notes, out, full_from, nav2_from, more2_from, stai
             sess.more_fix = True
         if i - 1 == stairs2_from:
             sess.tracker.stairs2 = True
+        if i - 1 == item2_from:
+            sess.tracker.item2 = True
         view = sess.observe()
         if view is None:
             break
