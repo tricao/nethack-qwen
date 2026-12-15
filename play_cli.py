@@ -3,7 +3,7 @@
 
 It gives the player exactly the same view and action list the Qwen agent gets.
 
-    .venv/bin/python play_cli.py new    <name> --seed 7   # start a game, print rules + first view
+    .venv/bin/python play_cli.py new    <name> --seed 7 [--role val]  # start a game (--role fixes the class)
     .venv/bin/python play_cli.py act    <name> <action> "one-sentence reason" --note "memory (optional)"
     .venv/bin/python play_cli.py show   <name>            # print the current view again
     .venv/bin/python play_cli.py status <name>            # JSON summary (for the orchestrator)
@@ -58,7 +58,7 @@ class GameServer:
             self.state["item2_from"] = len(self.state["actions"])
             self.save()
         item2_from = self.state["item2_from"]
-        self.sess = Session(self.state["seed"], full_prompts=full_from == 0)
+        self.sess = Session(self.state["seed"], full_prompts=full_from == 0, role=self.state.get("role"))
         self.sess.tracker.nav_version = 2 if nav2_from == 0 else 1
         self.sess.more_fix = more2_from == 0
         self.sess.tracker.stairs2 = stairs2_from == 0
@@ -246,6 +246,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("new"); p.add_argument("name"); p.add_argument("--seed", type=int, required=True)
     p.add_argument("--model", default="")
+    p.add_argument("--role", default=None, help="fix the role, e.g. val (Valkyrie); default: the seed picks it")
     p = sub.add_parser("act"); p.add_argument("name"); p.add_argument("action")
     p.add_argument("reason", nargs="?", default=""); p.add_argument("--note", default="")
     for c in ("show", "status", "serve", "stop"):
@@ -278,7 +279,7 @@ def main():
     if args.cmd == "new":
         if os.path.exists(state_path):
             sys.exit(f"ERROR: game {args.name!r} already exists")
-        json.dump({"seed": args.seed, "model": args.model, "actions": [], "notes": {}, "full_prompts_from": 0, "nav2_from": 0, "more2_from": 0, "stairs2_from": 0, "item2_from": 0, "safety": True},
+        json.dump({"seed": args.seed, "role": args.role, "model": args.model, "actions": [], "notes": {}, "full_prompts_from": 0, "nav2_from": 0, "more2_from": 0, "stairs2_from": 0, "item2_from": 0, "safety": True},
                   open(state_path, "w"))
         open(log_path, "w").close()
         from agent import SYSTEM_PROMPT_SMART

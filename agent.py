@@ -855,8 +855,10 @@ def ask_model(model, messages, allowed, think, timeout=300):
 
 
 class Game:
-    def __init__(self, seed, full_prompts=True):
-        self.env = gym.make("NetHackScore-v0", actions=nh.ACTIONS, character="@", max_episode_steps=100_000)
+    def __init__(self, seed, full_prompts=True, role=None):
+        # role: a NetHack role such as "val" (Valkyrie); race, gender and alignment stay random.
+        # None keeps the old behaviour, where the seed picks the whole character.
+        self.env = gym.make("NetHackScore-v0", actions=nh.ACTIONS, character=role or "@", max_episode_steps=100_000)
         # gym.make keeps max_episode_steps for its own TimeLimit wrapper, so NLE kept its default of 5000
         # keypresses and force-quit long games. Lift NLE's own limit: only death (or the player) ends a game.
         self.env.unwrapped._max_episode_steps = 10**9
@@ -903,8 +905,8 @@ class Game:
 class Session:
     """One game plus everything the agent remembers about it. Shared by agent.py and play_cli.py."""
 
-    def __init__(self, seed=None, basic=False, history_len=8, full_prompts=True):
-        self.game = Game(seed, full_prompts)
+    def __init__(self, seed=None, basic=False, history_len=8, full_prompts=True, role=None):
+        self.game = Game(seed, full_prompts, role)
         self.tracker = Tracker()
         self.game.on_move = lambda d, x, y: self.tracker.visited.setdefault(d, set()).add((x, y))
         self.basic = basic
@@ -1073,6 +1075,7 @@ def main():
     ap.add_argument("--effort", default="medium", help="Claude effort: low|medium|high|xhigh|max")
     ap.add_argument("--max-cost", type=float, default=20.0, help="stop a Claude game after this many USD")
     ap.add_argument("--seed", type=int, default=None, help="same seed = same dungeon and character")
+    ap.add_argument("--role", default=None, help="fix the character's role, e.g. val (Valkyrie); default: the seed picks it")
     ap.add_argument("--think", action="store_true", help="let Qwen think before each move (slower)")
     ap.add_argument("--basic", action="store_true", help="original agent: no hints or action filtering")
     ap.add_argument("--history", type=int, default=8, help="recent moves to remember")
@@ -1084,7 +1087,7 @@ def main():
     if args.model.startswith("claude-"):
         from dotenv import load_dotenv
         load_dotenv()  # reads ANTHROPIC_API_KEY from .env if present
-    sess = Session(args.seed, args.basic, args.history)
+    sess = Session(args.seed, args.basic, args.history, role=args.role)
     cost = 0.0
     os.makedirs("runs", exist_ok=True)
     tag = args.model.replace(":", "-") + ("-basic" if args.basic else "")
@@ -1135,7 +1138,7 @@ def main():
         if args.delay:
             time.sleep(args.delay)
 
-    summary = {"summary": True, "model": args.model, "think": args.think, "basic": args.basic, "seed": args.seed,
+    summary = {"summary": True, "model": args.model, "think": args.think, "basic": args.basic, "seed": args.seed, "role": args.role,
                "effort": args.effort if args.model.startswith("claude-") else None, "cost_usd": round(cost, 4),
                "stop_reason": stop_reason, **sess.summary(), "minutes": round((time.time() - t0) / 60, 1)}
     log.write(json.dumps(summary) + "\n")
