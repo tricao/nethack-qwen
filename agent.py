@@ -248,6 +248,7 @@ class Tracker:
         self.item_here = False
         self.corpse_here = False
         self.level_branch = {}    # depth -> branch the remembered level info belongs to
+        self.doors = {}           # depth -> (x, y) of every open or closed door seen (a monster in it hides the door glyph)
 
     def enter_level(self, depth, branch):
         """Dlvl N of the Mines and Dlvl N of the main dungeon are different levels: forget the old one's map."""
@@ -261,7 +262,7 @@ class Tracker:
         if stale:
             self.stale_depths.discard(depth)
         if stale or (old is not None and old != branch):
-            for d in (self.down_stairs, self.up_stairs, self.all_down, self.visited, self.level_steps):
+            for d in (self.down_stairs, self.up_stairs, self.all_down, self.visited, self.level_steps, self.doors):
                 d.pop(depth, None)
             self.under_me = {k: v for k, v in self.under_me.items() if k[0] != depth}
             self.bad_targets = {k for k in self.bad_targets if k[0] != depth}
@@ -298,6 +299,10 @@ class Tracker:
             elif c == UPSTAIR:
                 self.up_stairs[depth] = (int(xx), int(yy))
                 self.all_up.setdefault(depth, set()).add((int(xx), int(yy)))
+            if c in OPEN_DOORS or c in CLOSED_DOORS:
+                self.doors.setdefault(depth, set()).add((int(xx), int(yy)))
+            elif depth in self.doors:  # broken or gone: diagonal moves through it work again
+                self.doors[depth].discard((int(xx), int(yy)))
         self.visited.setdefault(depth, set()).add((x, y))
         if (x, y, depth) != self.last_pos:
             self.failed.clear()
@@ -554,8 +559,13 @@ def smart_actions(obs, tracker):
         diagonal = dx != 0 and dy != 0
         if target in IMPASSABLE:
             continue
-        if diagonal and (target in OPEN_DOORS or target in CLOSED_DOORS or under in OPEN_DOORS | CLOSED_DOORS):
-            continue
+        doors = tracker.doors.get(depth, ())
+        inside = 0 <= y + dy < glyphs.shape[0] and 0 <= x + dx < glyphs.shape[1]
+        g_t = int(glyphs[y + dy, x + dx]) if inside else 0
+        monster = inside and nh.glyph_is_monster(g_t) and not nh.glyph_is_pet(g_t)  # a pet can't be swapped with diagonally there
+        if diagonal and not monster and (target in OPEN_DOORS or target in CLOSED_DOORS or under in OPEN_DOORS | CLOSED_DOORS
+                                         or (x + dx, y + dy) in doors or (x, y) in doors):
+            continue  # no diagonal moves into or out of a door; attacking a monster diagonally there still works
         if tracker.safety and 0 <= y + dy < glyphs.shape[0] and 0 <= x + dx < glyphs.shape[1]:
             g = int(glyphs[y + dy, x + dx])
             if nh.glyph_is_monster(g) and nh.permonst(nh.glyph_to_mon(g)).mname in ("floating eye", "cockatrice", "chickatrice"):
@@ -604,7 +614,8 @@ def smart_actions(obs, tracker):
     # About to die: a prayer that may be too early only costs Luck, so offer it. NetHack resets the timeout to
     # rnz(350) after a prayer, so ~500 turns later it is usually safe again for any major trouble.
     desperate = hunger >= 4 or hp <= 5 or hp * 7 <= maxhp or deadly  # about to die anyway: a too-early prayer is worth the risk
-    if in_trouble and turn >= 110 and (since > 500 or (desperate and since > 100)):
+    # Stoning, sliming and the like kill within a few turns: prayer is the only way out, so always offer it.
+    if deadly or (in_trouble and turn >= 110 and (since > 500 or (desperate and since > 100))):
         acts.append("pray")
     blocked = {a for a, at in tracker.failed.items() if tracker.step - at < 5}
     return list(dict.fromkeys(a for a in acts if a not in blocked)) or ["search"]
