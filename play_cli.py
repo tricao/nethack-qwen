@@ -58,7 +58,8 @@ class GameServer:
             self.state["item2_from"] = len(self.state["actions"])
             self.save()
         item2_from = self.state["item2_from"]
-        self.sess = Session(self.state["seed"], full_prompts=full_from == 0, role=self.state.get("role"))
+        self.sess = Session(self.state["seed"], full_prompts=full_from == 0, role=self.state.get("role"),
+                            harness=self.state.get("harness", 1))
         self.sess.tracker.nav_version = 2 if nav2_from == 0 else 1
         self.sess.more_fix = more2_from == 0
         self.sess.tracker.stairs2 = stairs2_from == 0
@@ -247,6 +248,7 @@ def main():
     p = sub.add_parser("new"); p.add_argument("name"); p.add_argument("--seed", type=int, required=True)
     p.add_argument("--model", default="")
     p.add_argument("--role", default=None, help="fix the role, e.g. val (Valkyrie); default: the seed picks it")
+    p.add_argument("--harness", type=int, default=1, help="2 = bigger actions, more hard safety rules, DUNGEON MEMORY")
     p = sub.add_parser("act"); p.add_argument("name"); p.add_argument("action")
     p.add_argument("reason", nargs="?", default=""); p.add_argument("--note", default="")
     for c in ("show", "status", "serve", "stop"):
@@ -279,11 +281,12 @@ def main():
     if args.cmd == "new":
         if os.path.exists(state_path):
             sys.exit(f"ERROR: game {args.name!r} already exists")
-        json.dump({"seed": args.seed, "role": args.role, "model": args.model, "actions": [], "notes": {}, "full_prompts_from": 0, "nav2_from": 0, "more2_from": 0, "stairs2_from": 0, "item2_from": 0, "safety": True},
+        json.dump({"seed": args.seed, "role": args.role, "model": args.model, "actions": [], "notes": {}, "full_prompts_from": 0, "nav2_from": 0, "more2_from": 0, "stairs2_from": 0, "item2_from": 0, "safety": True,
+                   "harness": args.harness},
                   open(state_path, "w"))
         open(log_path, "w").close()
-        from agent import SYSTEM_PROMPT_SMART
-        print("RULES:\n" + SYSTEM_PROMPT_SMART.replace(
+        from agent import SYSTEM_PROMPT_SMART, HARNESS2_PROMPT
+        print("RULES:\n" + (SYSTEM_PROMPT_SMART + (HARNESS2_PROMPT if args.harness >= 2 else "")).replace(
             "Reply with JSON: a SHORT reason (one sentence), the action, and a note.",
             "Reply by running the act command with your action, a short reason and (optionally) --note."))
         print()

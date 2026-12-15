@@ -87,6 +87,21 @@ ALL_ACTIONS["key_space"] = (" ", "press the space bar (when typing an answer)")
 ALL_ACTIONS["key_dollar"] = ("$", "choose your gold (at an item prompt)")
 for _i in range(1, 5):
     ALL_ACTIONS[f"explore_{_i}"] = ("", "walk to exploration target #%d (see NAVIGATION)" % _i)
+# Harness v2 (--harness 2): bigger actions that run several turns and stop by themselves when a decision is needed.
+for _d in DIRS:
+    ALL_ACTIONS[f"fight_{_d}"] = ("", f"attack the monster {_d} again and again until it dies, you drop below half HP, "
+                                      "or another monster comes next to you")
+ALL_ACTIONS.update({
+    "rest_full": ("", "rest until HP is full (stops early if a monster shows up, you get hungrier, or you are hurt)"),
+    "explore_auto": ("", "keep exploring, one unexplored exit after another, until something happens (a monster, an "
+                         "item, a message, the downstairs)"),
+    "descend": ("", "walk to the known downstairs and go down them"),
+    "eat_food": ("", "eat the most filling safe food in your pack (never corpses or tins)"),
+    "search_hidden": ("", "walk to the most promising corridor dead end not searched yet and search there 15 turns "
+                          "(searches where you stand if there is none)"),
+})
+ALL_ACTIONS["kick_door"] = ("", "walk to the nearest locked door and kick it until it opens (stops if you get hurt)")
+MACROS = {"rest_full", "explore_auto", "descend", "eat_food", "search_hidden", "kick_door"} | {f"fight_{_d}" for _d in DIRS}
 
 # NetHack 3.6 map-feature (cmap) indices.
 WALLS = set(range(1, 12))
@@ -163,6 +178,15 @@ Reply with JSON: a SHORT reason (one sentence), the action, and a note.
 The note is your long-term memory: write something worth remembering for later moves (e.g. "Dlvl 2: shop in
 the south room; locked door east of start") or an empty string. Your recent notes are shown to you each move."""
 
+HARNESS2_PROMPT = """
+
+Bigger actions are offered when they make sense: fight_<direction> keeps attacking one monster, rest_full rests
+until healed, explore_auto explores until something happens, descend walks to the known downstairs and goes down,
+eat_food eats your best food. Each stops by itself when something needs your decision. Prefer them to single steps.
+Some unsafe moves are never offered: attacking monsters whose touch hurts you, throwing your wielded weapon or (unless
+taming a dog or cat) your food, zapping an unidentified wand in a direction with no monster, and attacking peacefuls.
+The DUNGEON MEMORY section is kept up to date by the game: trust it over old notes."""
+
 SYSTEM_PROMPT_BASIC = """You are playing NetHack, the classic roguelike, one keypress at a time.
 Goal: survive, explore, find the downstairs '>' and descend as deep as possible.
 
@@ -226,6 +250,7 @@ class Tracker:
     stairs2 = True  # keep Mines and main-dungeon levels of the same depth apart (older games turn it on later)
     item2 = True  # remember an item under @ while standing still (older games turn it on later)
     safety = True  # hard safety rules (depth limit, healing prompt) and monster facts; off for the old setup
+    harness2 = False  # bigger actions, more hard safety rules and a DUNGEON MEMORY section (--harness 2)
 
     def __init__(self):
         self.down_stairs = {}     # depth -> (x, y)
@@ -249,6 +274,9 @@ class Tracker:
         self.corpse_here = False
         self.level_branch = {}    # depth -> branch the remembered level info belongs to
         self.doors = {}           # depth -> (x, y) of every open or closed door seen (a monster in it hides the door glyph)
+        self.shops = {}           # depth -> kinds of shop entered there (harness v2 memory)
+        self.searched = {}        # (depth, x, y) -> turns spent searching there with search_hidden
+        self.shop_sound = set()   # depths where a shopkeeper was heard: never kick doors there
 
     def enter_level(self, depth, branch):
         """Dlvl N of the Mines and Dlvl N of the main dungeon are different levels: forget the old one's map."""
@@ -379,7 +407,7 @@ def exploration_targets(obs, tracker, limit=4):
     visited = tracker.visited.get(depth, set())
     dist, _ = bfs(glyphs, (x, y))
     if tracker.nav_version >= 2:
-        return _targets_v2(glyphs, dist, visited, tracker, depth, limit)
+        return _targets_v2(glyphs, dist, visited, tracker, depth, limit, strict=tracker.harness2)
     cands = []
     for (xx, yy), d in dist.items():
         if d == 0 or (xx, yy) in visited or (depth, xx, yy) in tracker.bad_targets:
@@ -412,7 +440,7 @@ def n_passable(glyphs, x, y):
     return sum(passable_at(glyphs, x + dx, y + dy) for dx, dy, _ in DIRS.values())
 
 
-def _targets_v2(glyphs, dist, visited, tracker, depth, limit):
+def _targets_v2(glyphs, dist, visited, tracker, depth, limit, strict=False):
     """Exploration v2: a corridor only counts as unexplored at its end (running through corridors doesn't
     mark every square as visited), and locked doors stay listed (last) so they can be kicked open."""
     cands = []
@@ -434,10 +462,15 @@ def _targets_v2(glyphs, dist, visited, tracker, depth, limit):
             if stone_orth and (depth, xx, yy) not in tracker.bad_targets:
                 cands.append((d, xx, yy, "doorway"))
         elif c in CORRIDORS:
-            if n_passable(glyphs, xx, yy) <= 1 and (depth, xx, yy) not in tracker.bad_targets:
+            # Dark corridors show only the squares next to you, so (harness v2) any corridor square never stood on
+            # may lead somewhere; travel marks its whole path as visited.
+            links = 0 if strict else n_passable(glyphs, xx, yy)
+            if links <= 1 and (depth, xx, yy) not in tracker.bad_targets:
                 cands.append((d, xx, yy, "corridor end"))
         elif c == 20 and stone_any and (depth, xx, yy) not in tracker.bad_targets:
             cands.append((d, xx, yy, "dark area"))
+        elif strict and c in FLOORS and stone_orth and (depth, xx, yy) not in tracker.bad_targets:
+            cands.append((d, xx, yy, "unseen part of a room"))  # a dark room seen only partly (harness v2)
     cands.sort()
     targets = []
     for d, xx, yy, kind in cands:
@@ -546,6 +579,137 @@ def depth_limit(obs):
     return int(bl[18]) + 2 + (1 if starving else 0)
 
 
+# Valkyrie rank titles, as on the bottom line ("Agent the Stripling"): Valkyries are born cold resistant.
+VALKYRIE_RANKS = {"Stripling", "Skirmisher", "Fighter", "Man-at-arms", "Woman-at-arms", "Warrior", "Swashbuckler",
+                  "Hero", "Heroine", "Champion", "Lord", "Lady"}
+COLD_PASSIVE = {"brown mold", "blue jelly"}  # their only harm is a cold touch
+DOMESTIC = {"little dog", "dog", "large dog", "kitten", "housecat", "large cat", "pony", "horse", "warhorse"}
+XP_FOR_LEVEL = [0, 20, 40, 80, 160, 320, 640, 1280, 2560, 5120, 10000, 20000, 40000, 80000, 160000]
+FOOD_NUTRITION = {"food ration": 800, "lembas wafer": 800, "cram ration": 600, "K-ration": 400, "C-ration": 300,
+                  "tripe ration": 200, "pancake": 200, "lump of royal jelly": 200, "lichen corpse": 200,
+                  "melon": 100, "cream pie": 100, "candy bar": 100, "orange": 80, "banana": 80, "slime mold": 80,
+                  "egg": 80, "apple": 50, "pear": 50, "carrot": 50, "fortune cookie": 40, "clove of garlic": 40,
+                  "sprig of wolfsbane": 40, "kelp frond": 30, "eucalyptus leaf": 30}
+
+
+def cold_resistant(obs):
+    m = re.search(r"\bthe ([A-Z][\w-]*)", bytes(obs["tty_chars"][22]).decode("latin1"))
+    return bool(m and m.group(1) in VALKYRIE_RANKS)
+
+
+def melee_hazard(obs, name, hard=False):
+    """Why meleeing this monster hurts this character, or None. hard=True: only hazards worth forbidding the move
+    (an acid blob just corrodes the weapon a little)."""
+    if name in COLD_PASSIVE and cold_resistant(obs):
+        return None
+    if hard and name == "acid blob":
+        return None
+    return NO_MELEE.get(name)
+
+
+def monster_at(glyphs, x, y):
+    """Name of the non-pet monster shown at (x, y), or None."""
+    if not (0 <= y < glyphs.shape[0] and 0 <= x < glyphs.shape[1]):
+        return None
+    g = int(glyphs[y, x])
+    if nh.glyph_is_monster(g) and not nh.glyph_is_pet(g):
+        return nh.permonst(nh.glyph_to_mon(g)).mname
+    return None
+
+
+def hostiles_near(obs, radius):
+    """(name, distance, dx, dy) of visible non-pet monsters within radius, except the usually peaceful ones."""
+    bl, glyphs = obs["blstats"], obs["glyphs"]
+    x, y = int(bl[0]), int(bl[1])
+    found = []
+    for yy in range(max(0, y - radius), min(glyphs.shape[0], y + radius + 1)):
+        for xx in range(max(0, x - radius), min(glyphs.shape[1], x + radius + 1)):
+            name = monster_at(glyphs, xx, yy) if (xx, yy) != (x, y) else None
+            if name and name not in USUALLY_PEACEFUL and nh.permonst(nh.glyph_to_mon(int(glyphs[yy, xx]))).mmove > 0:
+                found.append((name, max(abs(xx - x), abs(yy - y)), xx - x, yy - y))
+    return sorted(found, key=lambda t: t[1])
+
+
+def n_downstairs(obs):
+    g = obs["glyphs"]
+    return sum(1 for yy, xx in zip(*((g >= nh.GLYPH_CMAP_OFF).nonzero())) if cmap_at(g, xx, yy) == DNSTAIR)
+
+
+def best_food(obs):
+    """(letter, text) of the most filling safe food in the pack. Corpses may be old (a lizard corpse is kept against
+    stoning) and tins take many turns to open, so both are skipped; lichen corpses never rot."""
+    best = None
+    for letter, oc, s in zip(obs["inv_letters"], obs["inv_oclasses"], obs["inv_strs"]):
+        if letter == 0:
+            break
+        text = bytes(s).decode("latin1").rstrip("\x00").strip()
+        if int(oc) != FOOD_CLASS or re.search(r"\btins?\b", text) or ("corpse" in text and "lichen" not in text):
+            continue
+        n = max((v for k, v in FOOD_NUTRITION.items() if k in text), default=50)
+        if best is None or n > best[0]:
+            best = (n, chr(letter), text)
+    return best[1:] if best else None
+
+
+def harness2_actions(obs, tracker, acts):
+    """Harness v2: add the bigger actions where they make sense, and drop resting next to a monster."""
+    bl = obs["blstats"]
+    x, y, depth = int(bl[0]), int(bl[1]), int(bl[12])
+    hp, maxhp, hunger = int(bl[10]), int(bl[11]), int(bl[21])
+    near = hostiles_near(obs, 6)
+    adjacent = [h for h in near if h[1] == 1]
+    extra = []
+    for name, _, dx, dy in adjacent:
+        d = next(d for d, (ddx, ddy, _) in DIRS.items() if (ddx, ddy) == (dx, dy))
+        if f"move_{d}" in acts and not melee_hazard(obs, name, hard=True):
+            extra.append(f"fight_{d}")
+    if adjacent:
+        acts = [a for a in acts if a not in ("rest_20", "search_10")]  # resting next to a monster just gets you hit
+    elif not near:
+        if hp < maxhp:
+            extra.append("rest_full")
+        targets = exploration_targets(obs, tracker)
+        if any("LOCKED" not in t[3] for t in targets):
+            extra.append("explore_auto")
+        elif targets and depth not in tracker.shop_sound and depth not in tracker.shops:
+            extra.append("kick_door")
+        if not tracker.down_stairs.get(depth) and not any("LOCKED" not in t[3] for t in targets) and (
+                tracker.searched.get((depth, x, y), 0) < 45
+                or any(tracker.searched.get((depth, ex, ey), 0) < 30 for _, ex, ey in dead_ends(obs, tracker, limit=10))):
+            extra.append("search_hidden")  # until every dead end has had its turn
+    stairs = tracker.down_stairs.get(depth)
+    if stairs and stairs != (x, y) and depth + 1 <= depth_limit(obs) and not adjacent:
+        extra.append("descend")
+    if hunger >= 2 and best_food(obs):
+        extra.append("eat_food")
+    return extra + acts
+
+
+def memory_text(obs, tracker):
+    """Harness v2: facts the game keeps for the player, so stale notes don't mislead."""
+    bl = obs["blstats"]
+    depth, turn, xl, xp = int(bl[12]), int(bl[20]), int(bl[18]), int(bl[19])
+    short = {0: "main dungeon", 2: "Gnomish Mines", 4: "Sokoban"}
+    lines = []
+    for d in sorted(tracker.level_branch):
+        found = "downstairs FOUND" if d in tracker.down_stairs else "downstairs not found"
+        shops = tracker.shops.get(d)
+        lines.append(f"  Dlvl {d} ({short.get(tracker.level_branch[d], 'branch')}): {found}"
+                     + (f"; shops: {', '.join(sorted(shops))}" if shops else "") + ("  <- you are here" if d == depth else ""))
+    nxt = XP_FOR_LEVEL[xl] if xl < len(XP_FOR_LEVEL) else None
+    lines.append(f"  Depth limit: XP level {xl} may go down to Dlvl {depth_limit(obs)}"
+                 + (f"; XP level {xl + 1} at {nxt} XP (you have {xp})" if nxt else ""))
+    last = tracker.last_pray_turn
+    if last < 0:
+        lines.append("  Prayer: not used yet - it should work when you are in real trouble (HP below 1/7, Weak).")
+    elif turn - last < 1000:
+        lines.append(f"  Prayer: last prayed on turn {last} ({turn - last} turns ago) - NOT reliable again until about "
+                     f"turn {last + 1000}.")
+    else:
+        lines.append(f"  Prayer: last prayed {turn - last} turns ago - it should work again in real trouble.")
+    return "\n".join(lines)
+
+
 def smart_actions(obs, tracker):
     """Actions that make sense on the map right now."""
     bl = obs["blstats"]
@@ -553,7 +717,7 @@ def smart_actions(obs, tracker):
     hp, maxhp, hunger, turn = int(bl[10]), int(bl[11]), int(bl[21]), int(bl[20])
     glyphs = obs["glyphs"]
     under = tracker.under_me.get((depth, x, y))
-    acts = []
+    acts, hazard_moves = [], []
     for d, (dx, dy, _) in DIRS.items():
         target = cmap_at(glyphs, x + dx, y + dy)
         diagonal = dx != 0 and dy != 0
@@ -570,7 +734,12 @@ def smart_actions(obs, tracker):
             g = int(glyphs[y + dy, x + dx])
             if nh.glyph_is_monster(g) and nh.permonst(nh.glyph_to_mon(g)).mname in ("floating eye", "cockatrice", "chickatrice"):
                 continue  # hard safety rule: never offer a melee move into a floating eye (paralysis) or cockatrice (stoning)
+        if tracker.harness2 and melee_hazard(obs, monster_at(glyphs, x + dx, y + dy) or "", hard=True):
+            hazard_moves.append(f"move_{d}")
+            continue  # harness v2: never walk into a monster whose touch hurts this character...
         acts += [f"move_{d}", f"run_{d}"]
+    if tracker.harness2 and not any(a.startswith("move_") for a in acts):
+        acts += hazard_moves  # ...unless it is the only way to go
     stairs = tracker.down_stairs.get(depth)
     on_down = stairs == (x, y) or (x, y) in tracker.all_down.get(depth, ())
     if on_down and (not tracker.safety or depth + 1 <= depth_limit(obs)):
@@ -617,6 +786,8 @@ def smart_actions(obs, tracker):
     # Stoning, sliming and the like kill within a few turns: prayer is the only way out, so always offer it.
     if deadly or (in_trouble and turn >= 110 and (since > 500 or (desperate and since > 100))):
         acts.append("pray")
+    if tracker.harness2:
+        acts = harness2_actions(obs, tracker, acts)
     blocked = {a for a, at in tracker.failed.items() if tracker.step - at < 5}
     return list(dict.fromkeys(a for a in acts if a not in blocked)) or ["search"]
 
@@ -688,8 +859,9 @@ def navigation_text(obs, tracker):
             g = int(glyphs[y + dy, x + dx])
             if (nh.glyph_is_monster(g) and not nh.glyph_is_pet(g)) or nh.glyph_is_invisible(g):
                 name = nh.permonst(nh.glyph_to_mon(g)).mname if nh.glyph_is_monster(g) else "unseen monster"
-                if name in NO_MELEE:
-                    lines.append(f"CAREFUL: {name} {d} - DON'T melee it: {NO_MELEE[name]}.")
+                hazard = melee_hazard(obs, name) if tracker.harness2 else NO_MELEE.get(name)
+                if hazard:
+                    lines.append(f"CAREFUL: {name} {d} - DON'T melee it: {hazard}.")
                 elif name in USUALLY_PEACEFUL:
                     lines.append(f"PEACEFUL: {name} {d} - never attack it ({USUALLY_PEACEFUL[name]}). "
                                  "If it blocks your way, wait a turn (search) or go around.")
@@ -916,9 +1088,10 @@ class Game:
 class Session:
     """One game plus everything the agent remembers about it. Shared by agent.py and play_cli.py."""
 
-    def __init__(self, seed=None, basic=False, history_len=8, full_prompts=True, role=None):
+    def __init__(self, seed=None, basic=False, history_len=8, full_prompts=True, role=None, harness=1):
         self.game = Game(seed, full_prompts, role)
         self.tracker = Tracker()
+        self.tracker.harness2 = harness >= 2
         self.game.on_move = lambda d, x, y: self.tracker.visited.setdefault(d, set()).add((x, y))
         self.basic = basic
         self.history_len = history_len
@@ -933,7 +1106,9 @@ class Session:
 
     @property
     def system_prompt(self):
-        return SYSTEM_PROMPT_BASIC if self.basic else SYSTEM_PROMPT_SMART
+        if self.basic:
+            return SYSTEM_PROMPT_BASIC
+        return SYSTEM_PROMPT_SMART + (HARNESS2_PROMPT if self.tracker.harness2 else "")
 
     more_fix = True  # also spot a --More-- that wrapped onto the next line (replays of older moves turn this off)
 
@@ -971,11 +1146,13 @@ class Session:
         tracker.update(obs)
         if self.basic:
             mode = "basic"
-            allowed = [a for a in ALL_ACTIONS if not a.startswith(("dir_", "explore_", "travel_"))]
+            allowed = [a for a in ALL_ACTIONS if not a.startswith(("dir_", "explore_", "travel_")) and a not in MACROS]
         else:
             mode, allowed = parse_prompt(screen, "".join(chr(c) for c in obs["inv_letters"] if c))
             if allowed is None:
                 allowed = smart_actions(obs, tracker)
+            elif tracker.harness2:
+                allowed = self._filter_prompt(mode, screen, allowed)
         self.mode, self.allowed = mode, allowed
 
         recent = "\n".join(f"  {h['action']} -> {h['message'] or '(no message)'}"
@@ -987,6 +1164,8 @@ class Session:
             parts += [f"STATUS: {status_text(obs)}"]
             if tracker.safety:
                 parts.append(f"FOOD: {food_text(obs, tracker)}")
+            if tracker.harness2:
+                parts.append(f"DUNGEON MEMORY (kept up to date by the game):\n{memory_text(obs, tracker)}")
             parts += [
                       f"NEXT TO YOU:\n{surroundings(obs)}",
                       f"NAVIGATION:\n{navigation_text(obs, tracker)}"]
@@ -1001,6 +1180,238 @@ class Session:
         parts.append("Choose your next action.")
         return "\n\n".join(parts)
 
+    def _inv_text(self, letter):
+        for l, s in zip(self.game.obs["inv_letters"], self.game.obs["inv_strs"]):
+            if l and chr(l) == letter:
+                return bytes(s).decode("latin1").rstrip("\x00").strip()
+        return None
+
+    def _filter_prompt(self, mode, screen, allowed):
+        """Harness v2 hard rules for the game's questions."""
+        top = screen.splitlines()[0] if screen else ""
+        obs = self.game.obs
+        if "Really attack" in top:
+            return [a for a in allowed if a != "key_y"]
+        if top.startswith("What do you want to throw"):
+            taming = any(h[0] in DOMESTIC for h in hostiles_near(obs, 6))
+            out = set()
+            for l, oc, s in zip(obs["inv_letters"], obs["inv_oclasses"], obs["inv_strs"]):
+                text = bytes(s).decode("latin1")
+                if l and ("weapon in hand" in text or (int(oc) == FOOD_CLASS and not taming)):
+                    out.add(f"key_{chr(l)}")
+            return [a for a in allowed if a not in out]
+        if mode == "direction" and getattr(self, "_zap_unknown", False):
+            return [f"dir_{d}" for d in DIRS if self._monster_in_line(d)] + ["escape_cancel"]
+        return allowed
+
+    def _monster_in_line(self, d):
+        """A non-pet monster in a straight line within 8 squares, with no wall or pet in between."""
+        obs = self.game.obs
+        glyphs, (dx, dy, _) = obs["glyphs"], DIRS[d]
+        x, y = int(obs["blstats"][0]), int(obs["blstats"][1])
+        for i in range(1, 9):
+            cx, cy = x + dx * i, y + dy * i
+            if not (0 <= cy < glyphs.shape[0] and 0 <= cx < glyphs.shape[1]):
+                return False
+            g = int(glyphs[cy, cx])
+            if nh.glyph_is_pet(g) or cmap_at(glyphs, cx, cy) in IMPASSABLE | CLOSED_DOORS:
+                return False
+            if monster_at(glyphs, cx, cy):
+                return True
+        return False
+
+    def _settle(self):
+        """Dismiss --More-- during a bigger action. Returns (can go on, messages seen)."""
+        game, msgs, guard = self.game, [], 0
+        screen = screen_text(game.obs)
+        while self._has_more(screen) and not game.done and guard < 20:
+            msgs.append(screen.splitlines()[0].strip())
+            game.press("\r")
+            screen = screen_text(game.obs)
+            guard += 1
+        if game.done:
+            return False, msgs
+        msg = bytes(game.obs["message"]).decode("latin1").rstrip("\x00").strip()
+        if msg and msg not in msgs:
+            msgs.append(msg)
+        mode, _ = parse_prompt(screen, "".join(chr(c) for c in game.obs["inv_letters"] if c))
+        return mode == "normal", msgs
+
+    def _walk_to(self, obs, tx, ty, depth):
+        bx, by = int(obs["blstats"][0]), int(obs["blstats"][1])
+        dx, dy = tx - bx, ty - by
+        if max(abs(dx), abs(dy)) == 1:
+            self.game.press(next(k for ddx, ddy, k in DIRS.values() if (ddx, ddy) == (dx, dy)))
+        else:
+            self.game.travel_to(dx, dy)
+            after_xy = (int(self.game.obs["blstats"][0]), int(self.game.obs["blstats"][1]))
+            mark_path_visited(obs["glyphs"], self.tracker, depth, (bx, by), after_xy)
+
+    def _fight(self, d):
+        game = self.game
+        dx, dy, key = DIRS[d]
+        bl = game.obs["blstats"]
+        x, y, maxhp = int(bl[0]), int(bl[1]), int(bl[11])
+        crowd = len(hostiles_near(game.obs, 1))
+        msgs, swings = [], 0
+        for _ in range(12):
+            if monster_at(game.obs["glyphs"], x + dx, y + dy) is None:
+                break
+            game.press("F")
+            game.press(key)
+            swings += 1
+            ok, m = self._settle()
+            msgs += m
+            if not ok:
+                break
+            bl = game.obs["blstats"]
+            if (int(bl[0]), int(bl[1])) != (x, y) or any(re.search(r"\b(kill|destroy)", t) for t in m):
+                break
+            if int(bl[10]) * 2 < maxhp:
+                msgs.append("(stopped: HP below half)")
+                break
+            if len(hostiles_near(game.obs, 1)) > crowd:
+                msgs.append("(stopped: another monster is next to you)")
+                break
+        return f"({swings} attack(s)) " + " | ".join(msgs)
+
+    def _rest_full(self):
+        game, msgs = self.game, []
+        t0 = int(game.obs["blstats"][20])
+        for _ in range(20):
+            bl = game.obs["blstats"]
+            hp, maxhp, hunger = int(bl[10]), int(bl[11]), int(bl[21])
+            if hp >= maxhp:
+                break
+            for k in "20s":
+                game.press(k)
+            ok, m = self._settle()
+            msgs += m
+            bl = game.obs["blstats"]
+            if (not ok or int(bl[10]) < hp or int(bl[21]) > hunger or hostiles_near(game.obs, 6)
+                    or any(not t.startswith("You hear") for t in m)):
+                break
+        bl = game.obs["blstats"]
+        return f"(rested {int(bl[20]) - t0} turns, HP {int(bl[10])}/{int(bl[11])}) " + " | ".join(msgs[-4:])
+
+    def _explore_auto(self):
+        game, tracker = self.game, self.tracker
+        bl = game.obs["blstats"]
+        depth, hp0, downs0 = int(bl[12]), int(bl[10]), n_downstairs(game.obs)
+        msgs, hops = [], 0
+        for _ in range(10):
+            obs = game.obs
+            targets = [t for t in exploration_targets(obs, tracker) if "LOCKED" not in t[3]]
+            if not targets:
+                msgs.append("(no unexplored exits left, except locked doors)" if exploration_targets(obs, tracker)
+                            else "(no unexplored exits left)")
+                break
+            _, tx, ty, _ = targets[0]
+            here = (int(obs["blstats"][0]), int(obs["blstats"][1]))
+            self._walk_to(obs, tx, ty, depth)
+            hops += 1
+            ok, m = self._settle()
+            msgs += m
+            if not ok:
+                break
+            bl = game.obs["blstats"]
+            if (int(bl[0]), int(bl[1])) == here and not any("door opens" in t for t in m):
+                tracker.bad_targets.add((depth, tx, ty))
+            if (m or int(bl[12]) != depth or int(bl[10]) < hp0 or hostiles_near(game.obs, 6)
+                    or n_downstairs(game.obs) > downs0):
+                break
+        return f"(explored {hops} stretch(es)) " + " | ".join(msgs)
+
+    def _search_hidden(self):
+        game, tracker = self.game, self.tracker
+        obs = game.obs
+        x, y, depth = int(obs["blstats"][0]), int(obs["blstats"][1]), int(obs["blstats"][12])
+        spots = [(ex, ey) for _, ex, ey in dead_ends(obs, tracker, limit=10) if tracker.searched.get((depth, ex, ey), 0) < 30]
+        where = "here"
+        if spots and spots[0] != (x, y):
+            self._walk_to(obs, *spots[0], depth)
+            ok, m = self._settle()
+            if (int(game.obs["blstats"][0]), int(game.obs["blstats"][1])) == (x, y):
+                tracker.searched[(depth, *spots[0])] = 30  # can't get there (a closed door?): try another spot next time
+            elif not ok or m:
+                return "(stopped on the way to a dead end) " + " | ".join(m)
+            else:
+                where = "at a corridor dead end"
+        elif spots:
+            where = "at this corridor dead end"
+        x, y = int(game.obs["blstats"][0]), int(game.obs["blstats"][1])
+        for k in "15s":
+            game.press(k)
+        tracker.searched[(depth, x, y)] = tracker.searched.get((depth, x, y), 0) + 15
+        ok, m = self._settle()
+        return f"(searched {where}) " + (" | ".join(m) or "nothing found")
+
+    def _kick_door(self):
+        game, tracker = self.game, self.tracker
+        obs = game.obs
+        depth = int(obs["blstats"][12])
+        locked = [t for t in exploration_targets(obs, tracker) if "LOCKED" in t[3]]
+        if not locked:
+            return "(no locked door known)"
+        _, tx, ty, _ = locked[0]
+        x, y = int(obs["blstats"][0]), int(obs["blstats"][1])
+        if abs(tx - x) + abs(ty - y) != 1:  # stand right next to it, not diagonally
+            spots = [(tx + dx, ty + dy) for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0))
+                     if passable_at(obs["glyphs"], tx + dx, ty + dy)]
+            dist, _ = bfs(obs["glyphs"], (x, y))
+            spots = sorted((dist[p], p) for p in spots if p in dist)
+            if not spots:
+                return "(can't reach a square next to the locked door)"
+            self._walk_to(obs, *spots[0][1], depth)
+            ok, m = self._settle()
+            x, y = int(game.obs["blstats"][0]), int(game.obs["blstats"][1])
+            if not ok or abs(tx - x) + abs(ty - y) != 1:
+                return "(stopped on the way to the locked door) " + " | ".join(m)
+        key = next(k for dx, dy, k in DIRS.values() if (dx, dy) == (tx - x, ty - y))
+        hp, msgs = int(game.obs["blstats"][10]), []
+        for _ in range(8):
+            game.press("\x04")
+            game.press(key)
+            ok, m = self._settle()
+            msgs += m
+            if (not ok or cmap_at(game.obs["glyphs"], tx, ty) not in CLOSED_DOORS or int(game.obs["blstats"][10]) < hp
+                    or hostiles_near(game.obs, 3) or any("shop" in t.lower() for t in m)):
+                break
+        return "(kicked the locked door) " + " | ".join(msgs[-4:])
+
+    def _descend(self):
+        """Walk to the downstairs; returns (message or None, stairs position if reached)."""
+        game, tracker = self.game, self.tracker
+        bl = game.obs["blstats"]
+        x, y, depth = int(bl[0]), int(bl[1]), int(bl[12])
+        sx, sy = tracker.down_stairs[depth]
+        if (x, y) != (sx, sy):
+            obs = game.obs
+            game.travel_to(sx - x, sy - y)
+            mark_path_visited(obs["glyphs"], tracker, depth, (x, y), (int(game.obs["blstats"][0]), int(game.obs["blstats"][1])))
+            ok, m = self._settle()
+            bl = game.obs["blstats"]
+            if not ok or (int(bl[0]), int(bl[1])) != (sx, sy):
+                return "(stopped before reaching the downstairs) " + " | ".join(m), None
+        game.press(">")
+        return None, (sx, sy, depth)
+
+    def _eat_food(self):
+        game = self.game
+        food = best_food(game.obs)
+        if not food:
+            return "(no safe food in the pack)"
+        game.press("e")
+        top = screen_text(game.obs).splitlines()[0]
+        if re.search(r"eat (it|one)\?", top):  # a corpse here: no, eat from the pack
+            game.press("n")
+            top = screen_text(game.obs).splitlines()[0]
+        if top.startswith("What do you want to eat"):
+            game.press(food[0])
+            return f"(eating {food[1]}) " + bytes(game.obs["message"]).decode("latin1").rstrip("\x00").strip()
+        game.press("\x1b")
+        return "(could not eat)"
+
     def act(self, action, note="", check=True):
         """Carry out one chosen action (must be in self.allowed). Returns the game's message."""
         if check and action not in self.allowed:  # before keeping the note, so a rejected move leaves no trace
@@ -1009,7 +1420,32 @@ class Session:
             self.notes.append((self.steps + 1, note.strip()[:200]))
         game, tracker, obs, mode = self.game, self.tracker, self._obs, self.mode
         before = (int(obs["blstats"][0]), int(obs["blstats"][1]), int(obs["blstats"][12]))
-        if action in ("travel_to_downstairs", "travel_to_other_downstairs"):
+        kind, macro_msg, zap_unknown = action, None, False
+        if tracker.harness2 and mode == "question" and action.startswith("key_") and self.screen.startswith("What do you want to zap"):
+            text = self._inv_text(action[4:])
+            zap_unknown = text is not None and "wand of" not in text  # an unidentified wand: aim only at a monster
+        if tracker.harness2 and action == "key_n" and "want to pray" in self.screen:
+            tracker.last_pray_turn = getattr(self, "_pray_prev", tracker.last_pray_turn)  # the prayer was cancelled
+        if action == "pray":
+            self._pray_prev = tracker.last_pray_turn
+        if action in MACROS:
+            if action.startswith("fight_"):
+                macro_msg = self._fight(action[6:])
+            elif action == "rest_full":
+                macro_msg = self._rest_full()
+            elif action == "explore_auto":
+                macro_msg = self._explore_auto()
+            elif action == "eat_food":
+                macro_msg = self._eat_food()
+            elif action == "search_hidden":
+                macro_msg = self._search_hidden()
+            elif action == "kick_door":
+                macro_msg = self._kick_door()
+            else:
+                macro_msg, reached = self._descend()
+                if reached:
+                    kind, before = "go_down_stairs", reached  # from here on, the same bookkeeping as go_down_stairs
+        elif action in ("travel_to_downstairs", "travel_to_other_downstairs"):
             sx, sy = tracker.down_stairs[before[2]]
             if action == "travel_to_other_downstairs":
                 sx, sy = next(p for p in sorted(tracker.all_down[before[2]]) if p not in ((sx, sy), before[:2]))
@@ -1041,7 +1477,10 @@ class Session:
         if action == "pray":
             tracker.last_pray_turn = int(obs["blstats"][20])
         self.steps += 1
+        self._zap_unknown = zap_unknown
         msg = bytes(game.obs["message"]).decode("latin1").rstrip("\x00").strip()
+        if macro_msg is not None:
+            msg = macro_msg[:400]
         self.history.append({"action": action, "message": msg})
         top = bytes(game.obs["tty_chars"][0]).decode("latin1")
         if "feel feverish" in msg or "feel feverish" in top or "You turn into a were" in top or "You feel like a new were" in top:
@@ -1050,6 +1489,12 @@ class Session:
         # messages ("You feel purified") are usually lost behind a --More--, so key the cure on the light.
         if any(t in msg or t in top for t in ("feel purified", "surrounded by a shimmering light")):
             tracker.lycanthrope = False
+        if tracker.harness2:
+            shop = re.search(r"Welcome to [^!]*?'s ([\w ]+?)!", msg + " " + top)
+            if shop:
+                tracker.shops.setdefault(int(game.obs["blstats"][12]), set()).add(shop.group(1))
+            if any(t in msg + " " + top for t in ("cursing shoplifters", "chime of a cash register", "someone haggling")):
+                tracker.shop_sound.add(int(game.obs["blstats"][12]))
         if "staircase up here" in msg and not game.done:
             bl = game.obs["blstats"]
             tracker.enter_level(int(bl[12]), int(bl[23]))
@@ -1060,13 +1505,15 @@ class Session:
             tracker.down_stairs[int(bl[12])] = (int(bl[0]), int(bl[1]))
             tracker.all_down.setdefault(int(bl[12]), set()).add((int(bl[0]), int(bl[1])))
         after = (int(game.obs["blstats"][0]), int(game.obs["blstats"][1]), int(game.obs["blstats"][12]))
-        if action == "go_down_stairs" and not game.done and after[2] == before[2] and "--More--" in screen_text(game.obs):
+        if kind == "go_down_stairs" and not game.done and after[2] == before[2] and "--More--" in screen_text(game.obs):
             self._pending_descent = (*before, int(obs["blstats"][23]))
-        if action == "go_down_stairs" and not game.done and after[2] == before[2] + 1:
+        if kind == "go_down_stairs" and not game.done and after[2] == before[2] + 1:
             tracker.enter_level(after[2], int(game.obs["blstats"][23]))
             tracker.up_stairs[after[2]] = after[:2]  # you arrive on the upstairs (items may hide them later)
             tracker.stair_dest.setdefault((int(obs["blstats"][23]), before[2]), {})[before[:2]] = \
                 BRANCHES.get(int(game.obs["blstats"][23]), "another branch")
+        if action in MACROS and after == before and int(game.obs["blstats"][20]) == int(obs["blstats"][20]):
+            tracker.failed[action] = tracker.step  # did nothing (e.g. a mold blocks the only path): don't offer it again yet
         if action.startswith(("move_", "run_", "explore_", "travel_")) and after == before and mode == "normal":
             if not re.search(r"\b(hit|miss|bite|kill|attack|swap|destroy)", msg.lower()):
                 d = action.split("_", 1)[1] if action.startswith(("move_", "run_")) else None
@@ -1089,6 +1536,7 @@ def main():
     ap.add_argument("--max-cost", type=float, default=20.0, help="stop a Claude game after this many USD")
     ap.add_argument("--seed", type=int, default=None, help="same seed = same dungeon and character")
     ap.add_argument("--role", default=None, help="fix the character's role, e.g. val (Valkyrie); default: the seed picks it")
+    ap.add_argument("--harness", type=int, default=1, help="2 = bigger actions, more hard safety rules, DUNGEON MEMORY")
     ap.add_argument("--think", action="store_true", help="let Qwen think before each move (slower)")
     ap.add_argument("--basic", action="store_true", help="original agent: no hints or action filtering")
     ap.add_argument("--history", type=int, default=8, help="recent moves to remember")
@@ -1100,7 +1548,7 @@ def main():
     if args.model.startswith("claude-"):
         from dotenv import load_dotenv
         load_dotenv()  # reads ANTHROPIC_API_KEY from .env if present
-    sess = Session(args.seed, args.basic, args.history, role=args.role)
+    sess = Session(args.seed, args.basic, args.history, role=args.role, harness=args.harness)
     cost = 0.0
     os.makedirs("runs", exist_ok=True)
     tag = args.model.replace(":", "-") + ("-basic" if args.basic else "")
@@ -1152,7 +1600,7 @@ def main():
             time.sleep(args.delay)
 
     summary = {"summary": True, "model": args.model, "think": args.think, "basic": args.basic, "seed": args.seed, "role": args.role,
-               "effort": args.effort if args.model.startswith("claude-") else None, "cost_usd": round(cost, 4),
+               "harness": args.harness, "effort": args.effort if args.model.startswith("claude-") else None, "cost_usd": round(cost, 4),
                "stop_reason": stop_reason, **sess.summary(), "minutes": round((time.time() - t0) / 60, 1)}
     log.write(json.dumps(summary) + "\n")
     log.close()
