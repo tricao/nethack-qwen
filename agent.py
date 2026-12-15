@@ -1046,7 +1046,9 @@ class Session:
         top = bytes(game.obs["tty_chars"][0]).decode("latin1")
         if "feel feverish" in msg or "feel feverish" in top or "You turn into a were" in top or "You feel like a new were" in top:
             tracker.lycanthrope = True  # also check the screen's top line: the message field can miss text shown before a --More--
-        if "feel purified" in msg:
+        # A successful prayer ("shimmering light") fixes every major trouble, lycanthropy included. Its later
+        # messages ("You feel purified") are usually lost behind a --More--, so key the cure on the light.
+        if any(t in msg or t in top for t in ("feel purified", "surrounded by a shimmering light")):
             tracker.lycanthrope = False
         if "staircase up here" in msg and not game.done:
             bl = game.obs["blstats"]
