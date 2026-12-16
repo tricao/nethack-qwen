@@ -59,3 +59,24 @@ Lawful human Valkyrie, seed 77. After 80 moves: Dlvl 4, XL 2, alive. The leg fou
 
 `opus-g77` stays saved on revision 3; the next validation game runs on revision 4. Scripted player on seeds 201-208:
 deepest levels 6, 5, 7, 4, 6, 7, 8, 5 with revision 4. `opus-g77` and `opus-g76` replay identically.
+
+## opus-g78 (revision 4)
+
+Lawful human Valkyrie, seed 78, 8 legs. Died on Dlvl 6 (the Oracle level) at turn 4,363, move 624, XL 6,
+score 1,954: a killer bee's poison (the 1-in-30 instant death without poison resistance). The revision 3
+walk-interrupt bug did not recur. Problems reported, most serious first (none fixed yet; they go into revision 5):
+
+| Move | Problem |
+|---|---|
+| 278, 296-299, 395 | Stairs hidden under an item were recorded where the walk ended, not where they were: `go_down_stairs` and `goto_downstairs_2` offered on a corridor square with no stairs |
+| 462-477, 516-519 | `pick_up_all` silently did nothing on some 2+ item piles (lost an elven mithril-coat and a cram ration); it worked on others (605, 619) |
+| 405, 447, 523 | Floating eye corpses never eatable: pack corpses only get `eat_` when Hungry, and range kills show "age unknown" |
+| 443 | `search_here` kept searching while a hostile walked up, until it hit three times |
+| 381-389, 467-475, 594-620 | `goto_`/`explore_N` kept choosing a route blocked by a monster, or walked away from the target |
+| 584-587 | A floating eye in a dark room vanished from MONSTERS; `goto_I` to the item under it could walk into it |
+| 621-624 | `fight_M1` stopped after every attack on a killer bee |
+| 241-262 | No `goto` for a boulder; walks and exploring never push boulders; "no unexplored exits" with a boulder-blocked corridor |
+| 167, 326 | Keys can't be applied; `pay` doesn't answer "Pay? [yn]" |
+| 324+ | A Dlvl 5 upstairs labelled "probably Sokoban" (Sokoban is entered from Dlvl 6-9) |
+| 506, 613 | `engrave_elbereth` only offered with a monster in view; `pick_up_all` offered blind on an empty square |
+| 4-9, 59-60, 82-84 | `search_hidden` spot choice still weak (corridor bends, one square apart) |
