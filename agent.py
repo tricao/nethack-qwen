@@ -97,8 +97,8 @@ ALL_ACTIONS.update({
                          "item, a message, the downstairs)"),
     "descend": ("", "walk to the known downstairs and go down them"),
     "eat_food": ("", "eat the most filling safe food in your pack (never corpses or tins)"),
-    "search_hidden": ("", "walk to the most promising corridor dead end not searched yet and search there 15 turns "
-                          "(searches where you stand if there is none)"),
+    "search_hidden": ("", "walk to the most promising spot for a hidden passage not searched yet (a corridor dead end, "
+                          "else a room wall facing unexplored rock) and search there 15 turns"),
 })
 ALL_ACTIONS["kick_door"] = ("", "walk to the nearest locked door and kick it until it opens (stops if you get hurt)")
 MACROS = {"rest_full", "explore_auto", "descend", "eat_food", "search_hidden", "kick_door"} | {f"fight_{_d}" for _d in DIRS}
@@ -492,6 +492,41 @@ def dead_ends(obs, tracker, limit=3):
     return sorted(out)[:limit]
 
 
+def hidden_spots(obs, tracker, limit=10):
+    """Places to search for hidden passages (harness v2), best first, as (x, y, kind): corridor dead ends, then
+    room floor squares next to a wall with a large unexplored area behind it. Spots searched 30+ turns are left out."""
+    bl = obs["blstats"]
+    x, y, depth = int(bl[0]), int(bl[1]), int(bl[12])
+    glyphs = obs["glyphs"]
+    covered = [(k[1], k[2]) for k, v in tracker.searched.items() if k[0] == depth and v >= 30]
+    done = lambda xx, yy: any(max(abs(xx - cx), abs(yy - cy)) <= 1 for cx, cy in covered)
+    out = [(xx, yy, "corridor dead end") for _, xx, yy in dead_ends(obs, tracker, limit=limit) if not done(xx, yy)]
+    dist, _ = bfs(glyphs, (x, y))
+    walls = []
+    for (xx, yy), d in dist.items():
+        if cmap_at(glyphs, xx, yy) not in FLOORS or done(xx, yy):
+            continue
+        best = 0
+        for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+            if cmap_at(glyphs, xx + dx, yy + dy) not in WALLS:
+                continue
+            unseen = 0  # unexplored squares in a 5-wide band reaching 12 squares past the wall
+            for k in range(2, 14):
+                for side in range(-2, 3):
+                    px, py = xx + dx * k + dy * side, yy + dy * k + dx * side
+                    if 0 <= py < glyphs.shape[0] and 0 <= px < glyphs.shape[1] and cmap_at(glyphs, px, py) == STONE:
+                        unseen += 1
+            best = max(best, unseen)
+        if best >= 40:
+            walls.append((-best, d, xx, yy))
+    picked = []
+    for _, _, xx, yy in sorted(walls):  # one spot per stretch of wall: a search covers the 8 squares around you
+        if all(max(abs(xx - px), abs(yy - py)) >= 3 for px, py in picked):
+            picked.append((xx, yy))
+    out += [(xx, yy, "room wall facing unexplored rock") for xx, yy in picked]
+    return out[:limit]
+
+
 def nearby_things(obs, radius=7):
     bl = obs["blstats"]
     x, y = int(bl[0]), int(bl[1])
@@ -674,9 +709,8 @@ def harness2_actions(obs, tracker, acts):
         elif targets and depth not in tracker.shop_sound and depth not in tracker.shops:
             extra.append("kick_door")
         if not tracker.down_stairs.get(depth) and not any("LOCKED" not in t[3] for t in targets) and (
-                tracker.searched.get((depth, x, y), 0) < 45
-                or any(tracker.searched.get((depth, ex, ey), 0) < 30 for _, ex, ey in dead_ends(obs, tracker, limit=10))):
-            extra.append("search_hidden")  # until every dead end has had its turn
+                tracker.searched.get((depth, x, y), 0) < 45 or hidden_spots(obs, tracker, limit=1)):
+            extra.append("search_hidden")  # until every promising spot has had its turn
     stairs = tracker.down_stairs.get(depth)
     if stairs and stairs != (x, y) and depth + 1 <= depth_limit(obs) and not adjacent:
         extra.append("descend")
@@ -1326,19 +1360,22 @@ class Session:
         game, tracker = self.game, self.tracker
         obs = game.obs
         x, y, depth = int(obs["blstats"][0]), int(obs["blstats"][1]), int(obs["blstats"][12])
-        spots = [(ex, ey) for _, ex, ey in dead_ends(obs, tracker, limit=10) if tracker.searched.get((depth, ex, ey), 0) < 30]
+        spots = hidden_spots(obs, tracker)
         where = "here"
-        if spots and spots[0] != (x, y):
-            self._walk_to(obs, *spots[0], depth)
+        if spots and spots[0][:2] != (x, y):
+            sx, sy, kind = spots[0]
+            self._walk_to(obs, sx, sy, depth)
             ok, m = self._settle()
             if (int(game.obs["blstats"][0]), int(game.obs["blstats"][1])) == (x, y):
-                tracker.searched[(depth, *spots[0])] = 30  # can't get there (a closed door?): try another spot next time
+                tracker.searched[(depth, sx, sy)] = 30  # can't get there (a closed door?): try another spot next time
             elif not ok or m:
-                return "(stopped on the way to a dead end) " + " | ".join(m)
+                if (int(game.obs["blstats"][0]), int(game.obs["blstats"][1])) != (sx, sy) and any("blocks your path" in t for t in m):
+                    tracker.searched[(depth, sx, sy)] = 30  # a stationary monster is in the way: pick another spot next time
+                return f"(stopped on the way to a {kind}) " + " | ".join(m)
             else:
-                where = "at a corridor dead end"
+                where = f"at a {kind}"
         elif spots:
-            where = "at this corridor dead end"
+            where = f"at this {spots[0][2]}"
         x, y = int(game.obs["blstats"][0]), int(game.obs["blstats"][1])
         for k in "15s":
             game.press(k)
@@ -1377,6 +1414,8 @@ class Session:
             if (not ok or cmap_at(game.obs["glyphs"], tx, ty) not in CLOSED_DOORS or int(game.obs["blstats"][10]) < hp
                     or hostiles_near(game.obs, 3) or any("shop" in t.lower() for t in m)):
                 break
+        if cmap_at(game.obs["glyphs"], tx, ty) not in CLOSED_DOORS:
+            tracker.bad_targets.discard((depth, tx, ty))  # it's open now: explore through it
         return "(kicked the locked door) " + " | ".join(msgs[-4:])
 
     def _descend(self):
@@ -1420,6 +1459,7 @@ class Session:
             self.notes.append((self.steps + 1, note.strip()[:200]))
         game, tracker, obs, mode = self.game, self.tracker, self._obs, self.mode
         before = (int(obs["blstats"][0]), int(obs["blstats"][1]), int(obs["blstats"][12]))
+        turn_before = int(obs["blstats"][20])  # a number: game.obs is updated in place as keys are pressed
         kind, macro_msg, zap_unknown = action, None, False
         if tracker.harness2 and mode == "question" and action.startswith("key_") and self.screen.startswith("What do you want to zap"):
             text = self._inv_text(action[4:])
@@ -1512,7 +1552,7 @@ class Session:
             tracker.up_stairs[after[2]] = after[:2]  # you arrive on the upstairs (items may hide them later)
             tracker.stair_dest.setdefault((int(obs["blstats"][23]), before[2]), {})[before[:2]] = \
                 BRANCHES.get(int(game.obs["blstats"][23]), "another branch")
-        if action in MACROS and after == before and int(game.obs["blstats"][20]) == int(obs["blstats"][20]):
+        if action in MACROS and after == before and int(game.obs["blstats"][20]) == turn_before:
             tracker.failed[action] = tracker.step  # did nothing (e.g. a mold blocks the only path): don't offer it again yet
         if action.startswith(("move_", "run_", "explore_", "travel_")) and after == before and mode == "normal":
             if not re.search(r"\b(hit|miss|bite|kill|attack|swap|destroy)", msg.lower()):
