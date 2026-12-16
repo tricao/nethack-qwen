@@ -22,7 +22,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 5  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 6  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -33,6 +33,11 @@ HARNESS3_REV = 5  # 2: flee stops when hit; Weak or worse with prayer safe offer
 #                      steps aside; exploring avoids targets only reachable past a monster; a floating eye that drops
 #                      out of sight in the dark is remembered; pay answers its question; Elbereth always offered;
 #                      locked doors on shop levels aren't exits; items in solid rock aren't walked into
+#                   6: tins are food; a killed floating eye is forgotten; #enhance and other menus read at their
+#                      column, menu paging and bag look-inside; potion naming, leftover item prompts and heavy
+#                      loads answered; on Elbereth rest/search stop for new monsters but not scared neighbours;
+#                      zap a digging wand down or at walls; drop unworn armor and spare weapons; unknown potions
+#                      in mortal danger; honest pray text; Elbereth re-offered over a misspelled one
 
 M1_POIS, M1_ACID = 0x10000000, 0x8000000
 M2_WERE, M2_HUMAN, M2_ELF, M2_DWARF = 0x4, 0x8, 0x10, 0x20
@@ -175,6 +180,7 @@ class H3:
         self.targets_now = []    # exploration targets of the current view (explore_N)
         self.arrive_why = None   # rev 4: an interrupt seen on the step that arrived
         self.slow_mem = {}       # rev 5: (depth, x, y) -> (name, step) of a slow hostile last seen there
+        self.picking = False     # rev 6: a pick-up is in progress (heavy loads are accepted)
         self.walk_msgs = []
 
     @property
@@ -672,6 +678,15 @@ class H3:
             for i, m, d in in_line:
                 acts[f"fire_at_M{i}"] = f"fire your quivered ammunition at M{i} {m['name']} ({d})"
         for l, oc, t in inv:
+            if self.rev >= 6 and oc == nh.WAND_CLASS and "wand of digging" in t and not re.search(r"\(0:0\)", t):
+                if under not in (A.UPSTAIR, A.DNSTAIR, 27, 31) and int(bl[23]) != 4:
+                    acts[f"zap_{l}_down"] = f"zap {l} - {t} down: dig a hole and fall to the level below (an escape)"
+                for d, (dx, dy, _) in A.DIRS.items():
+                    if dx and dy:
+                        continue
+                    c = A.cmap_at(glyphs, x + dx, y + dy)
+                    if c == A.STONE or (c is not None and 1 <= c <= 11):
+                        acts[f"zap_{l}_{d}"] = f"zap {l} - {t} {d}: dig a tunnel through the wall or rock there"
             if oc == nh.WAND_CLASS:
                 for i, m, d in in_line:
                     acts[f"zap_{l}_at_M{i}"] = (f"zap {l} - {t} at M{i} {m['name']} ({d})"
@@ -759,6 +774,9 @@ class H3:
                         break
             if hunger >= HUNGRY:
                 for l, oc, t in inv:
+                    if self.rev >= 6 and oc == nh.FOOD_CLASS and re.search(r"\btins?\b", t):
+                        acts[f"eat_{l}"] = (f"eat {l} - {t} (opening a tin takes several turns; the harness refuses "
+                                            "a tin of cockatrice meat)")
                     if oc == nh.FOOD_CLASS and not re.search(r"\btins?\b", t) and (
                             "corpse" not in t or re.search(r"\b(lichen|lizard) corpse", t)):
                         acts[f"eat_{l}"] = f"eat {l} - {t}"
@@ -794,15 +812,20 @@ class H3:
                     acts[f"remove_{l}"] = f"remove {l} - {t}"
                 elif not amulet_on and not cursed:
                     acts[f"put_on_{l}"] = f"put on {l} - {t}"
-            if oc == nh.POTION_CLASS and not (danger_near and unidentified(t, "potion")):
-                acts[f"quaff_{l}"] = f"drink {l} - {t}"
+            mortal = self.rev >= 6 and (hp * 3 < maxhp or cond & (nh.BL_MASK_STONE | nh.BL_MASK_SLIME))
+            if oc == nh.POTION_CLASS and (mortal or not (danger_near and unidentified(t, "potion"))):
+                acts[f"quaff_{l}"] = f"drink {l} - {t}" + (" (unknown: a gamble)" if mortal and unidentified(
+                    t, "potion") else "")
             if oc in (nh.SCROLL_CLASS, nh.SPBOOK_CLASS) and not (danger_near and unidentified(t, "scroll")
                                                                   and unidentified(t, "spellbook")):
                 acts[f"read_{l}"] = f"read {l} - {t}"
             if oc == nh.TOOL_CLASS and not any(k in t for k in DIGGERS) and not re.search(
                     r"\b(skeleton key|lock pick|credit card|key)\b", t):
                 acts[f"apply_{l}"] = f"use (apply) {l} - {t}"
-            if (int(bl[22]) >= 1 or under == 27) and l != "$" and "(being worn)" not in t and "weapon in hand" not in t \
+            spare = self.rev >= 6 and "(being worn)" not in t and "weapon in hand" not in t and (
+                oc == nh.ARMOR_CLASS or (oc == nh.WEAPON_CLASS and not MISSILE.search(t))
+                or re.search(r"\b(large box|chest|ice box|iron ball|heavy iron ball|boulder|statue)\b", t))
+            if (spare or int(bl[22]) >= 1 or under == 27) and l != "$" and "(being worn)" not in t and "weapon in hand" not in t \
                     and " hand)" not in t:
                 acts[f"drop_{l}"] = f"drop {l} - {t}" + (" (on the altar: shows whether it is cursed)" if under == 27 else "")
         sword = next(((l, t) for l, oc, t in inv if "long sword" in t and "weapon in hand" in t
@@ -840,8 +863,11 @@ class H3:
             acts[f"move_{d}"] = f"one step {d}"
         if self.rev >= 2 and hunger >= WEAK and "pray" in acts:
             # Weak or fainting with a safe prayer: nothing else matters (hard rule, rev 2).
-            acts = {k: v for k, v in acts.items() if k == "pray" or k.startswith("eat")}
-            acts["pray"] += "; you are starving and prayer is safe now, so this or eating is the only choice"
+            if self.rev >= 6 and "PROBABLY FAIL" in acts["pray"]:
+                pass  # rev 6: prayer is not safe: keep every other choice
+            else:
+                acts = {k: v for k, v in acts.items() if k == "pray" or k.startswith("eat")}
+                acts["pray"] += "; you are starving and prayer is safe now, so this or eating is the only choice"
         return acts
 
     # ------------------------------------------------------------------ doing it
@@ -875,6 +901,25 @@ class H3:
             if "Are you sure you want to pray" in top:
                 game.press("y")
                 continue
+            if self.rev >= 6:
+                m = re.search(r"smells like (.*?)\.\s*Eat it\?", top)
+                if m:
+                    bad = re.search(r"cockatrice|chickatrice|Medusa|green slime", m.group(1))
+                    game.press("n" if bad else "y")
+                    if bad:
+                        msgs.append("(not eaten: deadly meat)")
+                    continue
+                if re.match(r"Call (a|an|the) ", top):
+                    game.press("\x1b")  # naming an item type: not needed
+                    continue
+                if "trouble lifting" in top and "Continue?" in top:
+                    game.press("y" if self.picking else "n")
+                    if not self.picking:
+                        msgs.append("(left it: too heavy to carry comfortably)")
+                    continue
+                if re.match(r"What do you want to (zap|throw|eat|read|quaff|wear|wield|put on|use or apply)", top):
+                    game.press("\x1b")  # a question left over from an action that is already done
+                    continue
             return ok, msgs
         return False, msgs
 
@@ -895,6 +940,15 @@ class H3:
         if m and self.rev >= 3:
             r, msgs, _ = self.explore_to(self.targets_now[int(m.group(1)) - 1], Watch(self))
             return ((r or "(arrived)") + " " + " | ".join(msgs[-4:])).strip(), None
+        m = re.fullmatch(r"zap_(\w)_(down|north|south|east|west)", action)
+        if m:
+            game.press("z")
+            game.press(m.group(1))
+            top = A.screen_text(game.obs).splitlines()[0]
+            if "direction" in top.lower():
+                game.press(">" if m.group(2) == "down" else A.DIRS[m.group(2)][2])
+            ok, msgs = self.settle()
+            return " | ".join(msgs) or "(zapped)", None
         m = re.fullmatch(r"(throw|zap)_(\w)_at_M(\d+)", action) or re.fullmatch(r"(fire)_at_M(\d+)", action)
         if m:
             kind = m.group(1)
@@ -967,6 +1021,7 @@ class H3:
         if action == "eat_corpse_here":
             return self.eat_corpse_here(), None
         if action == "pick_up_all":
+            self.picking = self.rev >= 6
             game.press(",")
             for _ in range(5):
                 screen = A.screen_text(game.obs)
@@ -987,6 +1042,7 @@ class H3:
                     game.press("n")
                 break
             ok, msgs = self.settle()
+            self.picking = False
             self._looked = None
             return " | ".join(msgs), None
         if action == "loot":
@@ -1216,6 +1272,31 @@ class H3:
         tracker.searched[(depth, sx, sy)] = tracker.searched.get((depth, sx, sy), 0) + turns
         return f"(searched {turns} turns at a {kind}) " + (" | ".join(m) or "nothing found")
 
+    def elbereth_check(self, watch, msgs):
+        """Rev 6: on an intact Elbereth, scared monsters next to you don't matter; a new monster in view, damage, a new
+        status, hunger or a smudged engraving do (a monster that arrives may shoot, breathe or ignore Elbereth)."""
+        obs = self.game.obs
+        bl = obs["blstats"]
+        if int(bl[10]) < watch.hp:
+            return "you were hurt"
+        if int(bl[21]) > watch.hunger:
+            return "hunger changed"
+        if int(bl[25]) & ~watch.cond & STATUS_BITS:
+            return "new status effect"
+        self._looked = None
+        self.look()
+        if self.engraving.strip().lower() != "elbereth":
+            return "the Elbereth engraving is smudged"
+        now = self.scan_monsters(obs)
+        if any("IGNORES ELBERETH" in " ".join(self.tags(obs, m)) for m in now
+               if m["status"] == "hostile" and m["dist"] <= 8):
+            return "a monster that ignores Elbereth is in view"
+        counts = Counter(m["name"] for m in now if m["status"] == "hostile")
+        new = [n for n, c in counts.items() if c > watch.hostiles.get(n, 0)]
+        if new:
+            return f"new monster in view: {new[0]}"
+        return None
+
     def rest_full(self):
         game = self.game
         bl = game.obs["blstats"]
@@ -1239,7 +1320,12 @@ class H3:
             if int(bl[10]) < hp:
                 msgs.append("(stopped: you were hurt)")
                 break
-            if on_elbereth:
+            if on_elbereth and self.rev >= 6:
+                why = self.elbereth_check(watch, m)
+                if why:
+                    msgs.append(f"(stopped: {why})")
+                    break
+            elif on_elbereth:
                 self._looked = None
                 self.look()
                 if self.engraving.strip().lower() != "elbereth":
@@ -1464,6 +1550,11 @@ class H3:
             self.luck_bad_until = max(self.luck_bad_until, turn + 3000)
         elif re.search(r"bad luck|You feel like you could be more careful", joined):
             self.luck_bad_until = max(self.luck_bad_until, turn + 1200)
+        if self.rev >= 6 and re.search(r"(kill|destroy)\w* the floating eye|floating eye (is killed|dies)", joined):
+            depth = int(obs["blstats"][12])
+            for key in [k for k, (n, _) in self.slow_mem.items() if k[0] == depth and n == "floating eye"]:
+                if not nh.glyph_is_monster(int(obs["glyphs"][key[2], key[1]])):
+                    del self.slow_mem[key]
         if "Closed for inventory" in joined:
             self.tracker.shop_sound.add(int(obs["blstats"][12]))
         if "more confident in your" in joined:
@@ -1474,7 +1565,8 @@ class H3:
         for _ in range(5):
             game.press(chr(ord("e") | 0x80))
             screen = A.screen_text(game.obs)
-            picks = re.findall(r"^\s*([a-z]) - ", screen, re.M)
+            picks = ([l for l, _ in menu_entries(screen) if l.islower()] if self.rev >= 6
+                     else re.findall(r"^\s*([a-z]) - ", screen, re.M))
             if "Pick a skill to advance" not in screen or not picks:
                 game.press("\x1b")
                 break
@@ -1847,12 +1939,18 @@ class H3:
         x, y, depth, t0 = int(bl[0]), int(bl[1]), int(bl[12]), int(bl[20])
         if self.rev >= 5:
             watch, m, why = Watch(self), [], None
+            elb = self.rev >= 6 and self.engraving.strip().lower() == "elbereth"
             for _ in range(3):
                 for k in "5s":
                     game.press(k)
                 ok, mm = self.settle()
                 m += mm
-                why = watch.check([t for t in mm if not re.search(r"You find|hidden", t)]) if ok else "the game asks something"
+                if not ok:
+                    why = "the game asks something"
+                elif elb:
+                    why = self.elbereth_check(watch, mm)
+                else:
+                    why = watch.check([t for t in mm if not re.search(r"You find|hidden", t)])
                 if why or any(re.search(r"You find|hidden", t) for t in mm):
                     break
             if why:

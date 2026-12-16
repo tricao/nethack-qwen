@@ -85,6 +85,9 @@ for _c in LETTERS:
     ALL_ACTIONS[f"key_{_c}"] = (_c, f"press '{_c}'")
 ALL_ACTIONS["key_space"] = (" ", "press the space bar (when typing an answer)")
 ALL_ACTIONS["key_dollar"] = ("$", "choose your gold (at an item prompt)")
+ALL_ACTIONS["key_next_page"] = (">", "show the next page of this menu")
+ALL_ACTIONS["key_prev_page"] = ("<", "show the previous page of this menu")
+ALL_ACTIONS["key_colon"] = (":", "choose the ':' entry of this menu (e.g. look inside a container)")
 for _i in range(1, 5):
     ALL_ACTIONS[f"explore_{_i}"] = ("", "walk to exploration target #%d (see NAVIGATION)" % _i)
 # Harness v2 (--harness 2): bigger actions that run several turns and stop by themselves when a decision is needed.
@@ -1235,6 +1238,17 @@ class Session:
                 allowed = smart_actions(obs, tracker)
             elif tracker.harness2:
                 allowed = self._filter_prompt(mode, screen, allowed)
+            if mode == "menu" and self.h3 and self.h3.rev >= 6:
+                page = re.search(r"\((\d+) of (\d+)\)", screen)
+                extra = []
+                if page and int(page.group(1)) < int(page.group(2)):
+                    extra.append("key_next_page")
+                if page and int(page.group(1)) > 1:
+                    extra.append("key_prev_page")
+                if re.search(r"(?:^|\s): - ", screen, re.M):
+                    extra.append("key_colon")
+                allowed = [a for a in allowed if a not in ("confirm_enter", "escape_cancel")] + extra + [
+                    a for a in ("confirm_enter", "escape_cancel") if a in allowed]
         self.mode, self.allowed = mode, allowed
 
         recent = "\n".join(f"  {h['action']} -> {h['message'] or '(no message)'}"
@@ -1681,7 +1695,9 @@ class Session:
         if self.h3:
             self.h3.after(msg)
         if (action in MACROS or (self.h3 and self.h3.handles(action))) and after == before \
-                and int(game.obs["blstats"][20]) == turn_before:
+                and int(game.obs["blstats"][20]) == turn_before \
+                and not (self.h3 and self.h3.rev >= 6 and not re.match(
+                    r"(explore|goto|descend|approach|flee|kick_door|search_hidden|fight|open_door)", action)):
             tracker.failed[action] = tracker.step  # did nothing (e.g. a mold blocks the only path): don't offer it again yet
         if action.startswith(("move_", "run_", "explore_", "travel_")) and after == before and mode == "normal":
             if not re.search(r"\b(hit|miss|bite|kill|attack|swap|destroy)", msg.lower()):

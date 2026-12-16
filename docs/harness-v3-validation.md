@@ -119,3 +119,12 @@ most serious first (not fixed yet):
 | 139, 458, 775, 873 | Arrival: items and stairs under items on the arrival square not shown; upstairs recorded one square off once |
 | 1001, 663, 1071-1089 | Missing actions: zapping digging at a wall or down; drop; `quaff_` withdrawn with monsters near (an unknown potion could not be tried while turning to stone) |
 | 546, 718, 915 | Elbereth not offered again after a misspelled one; `pray` description said both "will probably fail" and "safe now" |
+
+### Revision 6 (fixes for opus-g79's problems)
+
+Fixed: tins, the floating-eye memory, #enhance and other menus, game questions, waiting on Elbereth, digging,
+dropping, unknown potions in mortal danger, the pray text, and Elbereth vanishing after a misspelling (the cause:
+a fast character can engrave without the turn counter moving, and the harness took that as "did nothing").
+Not changed: exploring (dark corridors, tight diagonals when heavy, locked doors falling off the target list, the
+Rogue level), boulders, keys, #force, sleeping monsters not marked, single-item pick-up.
+Scripted player, seeds 201-208: 6, 5, 7, 4, 7, 7, 8, 5. `opus-g77`, `opus-g78` and `opus-g79` replay identically.
