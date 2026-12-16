@@ -180,7 +180,9 @@ the south room; locked door east of start") or an empty string. Your recent note
 
 # Revision of harness v2's behaviour, saved with each game so old games replay exactly as they were played.
 # 1: as first played (opus-g70, g71). 2: fight_ asks before attacking a peaceful monster.
-HARNESS_REV = 2
+# 3: search_hidden keeps one target until searched and walks on through harmless messages (pets, noises).
+# A game can switch to a newer revision mid-game: harness_rev_from = {"3": 80} means from its 81st move on.
+HARNESS_REV = 3
 
 HARNESS2_PROMPT = """
 
@@ -1128,11 +1130,11 @@ class Session:
     """One game plus everything the agent remembers about it. Shared by agent.py and play_cli.py."""
 
     def __init__(self, seed=None, basic=False, history_len=8, full_prompts=True, role=None, harness=1,
-                 harness_rev=HARNESS_REV):
+                 harness_rev=HARNESS_REV, harness_rev_from=None):
         self.game = Game(seed, full_prompts, role)
         self.tracker = Tracker()
         self.tracker.harness2 = harness >= 2
-        self.harness_rev = harness_rev
+        self._rev, self._rev_from = harness_rev, {int(k): v for k, v in (harness_rev_from or {}).items()}
         self.game.on_move = lambda d, x, y: self.tracker.visited.setdefault(d, set()).add((x, y))
         self.basic = basic
         self.history_len = history_len
@@ -1281,7 +1283,10 @@ class Session:
     def _walk_to(self, obs, tx, ty, depth):
         bx, by = int(obs["blstats"][0]), int(obs["blstats"][1])
         dx, dy = tx - bx, ty - by
-        if max(abs(dx), abs(dy)) == 1:
+        doors = OPEN_DOORS | {DOORWAY} | CLOSED_DOORS
+        diag_door = self.harness_rev >= 3 and dx and dy and (
+            cmap_at(obs["glyphs"], tx, ty) in doors or cmap_at(obs["glyphs"], bx, by) in doors)
+        if max(abs(dx), abs(dy)) == 1 and not diag_door:  # (no diagonal steps into or out of a doorway)
             self.game.press(next(k for ddx, ddy, k in DIRS.values() if (ddx, ddy) == (dx, dy)))
         else:
             self.game.travel_to(dx, dy)
@@ -1298,7 +1303,7 @@ class Session:
         for _ in range(12):
             if monster_at(game.obs["glyphs"], x + dx, y + dy) is None:
                 break
-            if swings == 0 and self.harness_rev >= 2:
+            if swings == 0 and self.harness_rev >= 2:  # (property: revision in force for this move)
                 game.press(key)  # a plain move first: unlike F, it asks "Really attack?" about a peaceful monster
                 if "Really attack" in screen_text(game.obs).splitlines()[0]:
                     game.press("\x1b")  # answers no...
@@ -1364,18 +1369,26 @@ class Session:
             if not ok:
                 break
             bl = game.obs["blstats"]
-            if (int(bl[0]), int(bl[1])) == here and not any("door opens" in t for t in m):
-                tracker.bad_targets.add((depth, tx, ty))
+            pet_block = self.harness_rev >= 3 and any(re.search(r"swap places|in the way|Pardon me", t) for t in m)
+            if (int(bl[0]), int(bl[1])) == here and not any("door opens" in t for t in m) and not pet_block:
+                tracker.bad_targets.add((depth, tx, ty))  # (a pet in the way is no reason to give up on a target)
             if (m or int(bl[12]) != depth or int(bl[10]) < hp0 or hostiles_near(game.obs, 6)
                     or n_downstairs(game.obs) > downs0):
                 break
         return f"(explored {hops} stretch(es)) " + " | ".join(msgs)
+
+    @property
+    def harness_rev(self):
+        """Harness v2 revision in force for the move being made now (see HARNESS_REV)."""
+        return max([self._rev] + [r for r, at in self._rev_from.items() if self.steps >= at])
 
     def _search_hidden(self):
         game, tracker = self.game, self.tracker
         obs = game.obs
         x, y, depth = int(obs["blstats"][0]), int(obs["blstats"][1]), int(obs["blstats"][12])
         spots = hidden_spots(obs, tracker)
+        if self.harness_rev >= 3:
+            return self._search_hidden3(spots, x, y, depth)
         where = "here"
         if spots and spots[0][:2] != (x, y):
             sx, sy, kind = spots[0]
@@ -1395,6 +1408,43 @@ class Session:
         for k in "15s":
             game.press(k)
         tracker.searched[(depth, x, y)] = tracker.searched.get((depth, x, y), 0) + 15
+        ok, m = self._settle()
+        return f"(searched {where}) " + (" | ".join(m) or "nothing found")
+
+    def _search_hidden3(self, spots, x, y, depth):
+        """Revision 3: stick to one target until it has been searched, and keep walking through harmless messages."""
+        game, tracker = self.game, self.tracker
+        target = getattr(tracker, "hidden_target", None)
+        if not target or target[0] != depth or not any(s[:2] == target[1:3] for s in spots):
+            target = (depth, *spots[0]) if spots else None
+        tracker.hidden_target = target
+        where = "here"
+        if target and target[1:3] != (x, y):
+            _, sx, sy, kind = target
+            msgs = []
+            for _ in range(4):
+                pos = (int(game.obs["blstats"][0]), int(game.obs["blstats"][1]))
+                self._walk_to(game.obs, sx, sy, depth)
+                ok, m = self._settle()
+                msgs += m
+                now = (int(game.obs["blstats"][0]), int(game.obs["blstats"][1]))
+                harmless = all(re.search(r"swap places|in the way|Pardon me|^You hear|^You stop\.", t) for t in m)
+                if now == (sx, sy) or not ok or not harmless or now == pos:
+                    break
+            if now != (sx, sy):
+                if now == (x, y) or any("blocks your path" in t for t in msgs):
+                    tracker.searched[(depth, sx, sy)] = 30  # can't get there: another spot next time
+                    tracker.hidden_target = None
+                return f"(stopped on the way to a {kind}) " + " | ".join(msgs)
+            where = f"at a {kind}"
+        elif target:
+            where = f"at this {target[3]}"
+        x, y = int(game.obs["blstats"][0]), int(game.obs["blstats"][1])
+        for k in "15s":
+            game.press(k)
+        tracker.searched[(depth, x, y)] = tracker.searched.get((depth, x, y), 0) + 15
+        if tracker.searched[(depth, x, y)] >= 30:
+            tracker.hidden_target = None
         ok, m = self._settle()
         return f"(searched {where}) " + (" | ".join(m) or "nothing found")
 
@@ -1511,13 +1561,18 @@ class Session:
             targets = exploration_targets(obs, tracker)
             _, tx, ty, _ = targets[int(action.split("_")[1]) - 1]
             dx, dy = tx - before[0], ty - before[1]
-            if max(abs(dx), abs(dy)) == 1:
+            diag_door = (tracker.harness2 and self.harness_rev >= 3 and dx and dy
+                         and (cmap_at(obs["glyphs"], tx, ty) in OPEN_DOORS | {DOORWAY} | CLOSED_DOORS
+                              or cmap_at(obs["glyphs"], *before[:2]) in OPEN_DOORS | {DOORWAY}))
+            if max(abs(dx), abs(dy)) == 1 and not diag_door:  # (no diagonal steps into or out of a doorway)
                 game.press(next(k for ddx, ddy, k in DIRS.values() if (ddx, ddy) == (dx, dy)))
             else:
                 game.travel_to(dx, dy)
                 after_xy = (int(game.obs["blstats"][0]), int(game.obs["blstats"][1]))
                 mark_path_visited(obs["glyphs"], tracker, before[2], before[:2], after_xy)
-            if (int(game.obs["blstats"][0]), int(game.obs["blstats"][1])) == before[:2]:
+            top = screen_text(game.obs).splitlines()[0]
+            pet_block = tracker.harness2 and self.harness_rev >= 3 and re.search(r"swap places|in the way|Pardon me", top)
+            if (int(game.obs["blstats"][0]), int(game.obs["blstats"][1])) == before[:2] and not pet_block:
                 tracker.bad_targets.add((before[2], tx, ty))
         elif action == "quaff_healing":
             heal = healing_potion(obs)

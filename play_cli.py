@@ -59,7 +59,8 @@ class GameServer:
             self.save()
         item2_from = self.state["item2_from"]
         self.sess = Session(self.state["seed"], full_prompts=full_from == 0, role=self.state.get("role"),
-                            harness=self.state.get("harness", 1), harness_rev=self.state.get("harness_rev", 1))
+                            harness=self.state.get("harness", 1), harness_rev=self.state.get("harness_rev", 1),
+                            harness_rev_from=self.state.get("harness_rev_from"))
         self.sess.tracker.nav_version = 2 if nav2_from == 0 else 1
         self.sess.more_fix = more2_from == 0
         self.sess.tracker.stairs2 = stairs2_from == 0
