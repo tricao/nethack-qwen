@@ -178,6 +178,34 @@ Reply with JSON: a SHORT reason (one sentence), the action, and a note.
 The note is your long-term memory: write something worth remembering for later moves (e.g. "Dlvl 2: shop in
 the south room; locked door east of start") or an empty string. Your recent notes are shown to you each move."""
 
+SYSTEM_PROMPT_V3 = """You are playing NetHack, the classic roguelike, one decision at a time.
+Goal: survive, explore, find the downstairs '>' and descend as deep as possible.
+
+Map symbols: @ is you (other @ are humans or elves). Letters are monsters. '.' floor, '#' corridor, '|' '-' walls,
+'+' door, '>' downstairs, '<' upstairs, '{' fountain, '_' altar.
+
+How this works: each action is one decision; the game does the walking, the item letters and the directions for you.
+The view lists MONSTERS IN VIEW (M1, M2, ... nearest first, with peaceful/hostile from the game itself), ITEMS IN VIEW
+(I1, ...) and FEATURES (F1, ...); actions name them (fight_M1, throw_b_at_M2, goto_I1, eat_d, wear_g). The ids are
+for this move only. Multi-step actions (explore_auto, fight_M, rest_full, descend, goto_, flee, ...) stop by
+themselves when something new happens, so you get to decide again. Only actions that make sense right now are
+offered, and some unsafe ones never are (meleeing a floating eye, eating an unsafe corpse, praying when it would fail).
+The NAVIGATION and DUNGEON MEMORY sections are computed by the game: trust them over your own reading of the map.
+
+Strategy:
+- Explore with explore_auto; take the downstairs when you are ready (descend). Arrive on new levels at full HP.
+- Fight hostile monsters next to you (fight_M). Most monsters are as fast as you: running only works against slower
+  ones (compare the speeds shown). Fight in corridors and doorways so only one can reach you.
+- Stop fighting early: below about half HP retreat (flee, go_up_stairs), write Elbereth (engrave_elbereth) and
+  rest on it, or drink a known healing potion. Pray (when offered) at HP 1/7 or less, or when Weak from hunger.
+- Kill nymphs (they steal) and dangerous monsters at range when you can (throw_, fire_, zap_).
+- Pick up food and useful items; eat fresh safe corpses to save your rations; wear armor you find.
+  Unknown potions, scrolls, rings and wands are a gamble: use them when it is safe or when nothing else helps.
+
+Reply with JSON: a SHORT reason (one sentence), the action, and a note.
+The note is your long-term memory: write something worth remembering for later moves (e.g. "Dlvl 2: shop in
+the south room; locked door east of start") or an empty string. Your recent notes are shown to you each move."""
+
 # Revision of harness v2's behaviour, saved with each game so old games replay exactly as they were played.
 # 1: as first played (opus-g70, g71). 2: fight_ asks before attacking a peaceful monster.
 # 3: search_hidden keeps one target until searched and walks on through harmless messages (pets, noises).
@@ -1079,10 +1107,11 @@ def ask_model(model, messages, allowed, think, timeout=300):
 
 
 class Game:
-    def __init__(self, seed, full_prompts=True, role=None):
-        # role: a NetHack role such as "val" (Valkyrie); race, gender and alignment stay random.
-        # None keeps the old behaviour, where the seed picks the whole character.
-        self.env = gym.make("NetHackScore-v0", actions=nh.ACTIONS, character=role or "@", max_episode_steps=100_000)
+    def __init__(self, seed, full_prompts=True, role=None, race=None, align=None):
+        # role: a NetHack role such as "val" (Valkyrie); race and align (e.g. "hum", "law") fix those too, else they
+        # stay random. No role keeps the old behaviour, where the seed picks the whole character.
+        character = "-".join(p for p in (role, race, align) if p) if role else "@"
+        self.env = gym.make("NetHackScore-v0", actions=nh.ACTIONS, character=character, max_episode_steps=100_000)
         # gym.make keeps max_episode_steps for its own TimeLimit wrapper, so NLE kept its default of 5000
         # keypresses and force-quit long games. Lift NLE's own limit: only death (or the player) ends a game.
         self.env.unwrapped._max_episode_steps = 10**9
@@ -1130,11 +1159,16 @@ class Session:
     """One game plus everything the agent remembers about it. Shared by agent.py and play_cli.py."""
 
     def __init__(self, seed=None, basic=False, history_len=8, full_prompts=True, role=None, harness=1,
-                 harness_rev=HARNESS_REV, harness_rev_from=None):
-        self.game = Game(seed, full_prompts, role)
+                 harness_rev=HARNESS_REV, harness_rev_from=None, race=None, align=None, harness3_rev=None):
+        self.game = Game(seed, full_prompts, role, race, align)
         self.tracker = Tracker()
         self.tracker.harness2 = harness >= 2
         self._rev, self._rev_from = harness_rev, {int(k): v for k, v in (harness_rev_from or {}).items()}
+        self.h3 = None
+        if harness >= 3:  # harness v3 reuses v2's bookkeeping at its latest revision, plus its own (harness3.py)
+            from harness3 import H3, HARNESS3_REV
+            self._rev, self._rev_from = HARNESS_REV, {}
+            self.h3 = H3(self, harness3_rev or HARNESS3_REV)
         self.game.on_move = lambda d, x, y: self.tracker.visited.setdefault(d, set()).add((x, y))
         self.basic = basic
         self.history_len = history_len
@@ -1151,6 +1185,8 @@ class Session:
     def system_prompt(self):
         if self.basic:
             return SYSTEM_PROMPT_BASIC
+        if self.h3:
+            return SYSTEM_PROMPT_V3
         return SYSTEM_PROMPT_SMART + (HARNESS2_PROMPT if self.tracker.harness2 else "")
 
     more_fix = True  # also spot a --More-- that wrapped onto the next line (replays of older moves turn this off)
@@ -1192,7 +1228,10 @@ class Session:
             allowed = [a for a in ALL_ACTIONS if not a.startswith(("dir_", "explore_", "travel_")) and a not in MACROS]
         else:
             mode, allowed = parse_prompt(screen, "".join(chr(c) for c in obs["inv_letters"] if c))
-            if allowed is None:
+            if allowed is None and self.h3:
+                allowed, h3_parts = self.h3.view(obs)
+                obs = self._obs = game.obs  # looking at this square (no game time) may have changed the screen
+            elif allowed is None:
                 allowed = smart_actions(obs, tracker)
             elif tracker.harness2:
                 allowed = self._filter_prompt(mode, screen, allowed)
@@ -1203,6 +1242,10 @@ class Session:
         parts = [f"SCREEN:\n{screen}"]
         if self.basic:
             parts.append(f"WHAT IS NEXT TO YOU (@):\n{surroundings(obs)}")
+        elif mode == "normal" and self.h3:
+            parts += [f"STATUS: {status_text(obs)}", f"FOOD: {food_text(obs, tracker)}",
+                      f"DUNGEON MEMORY (kept up to date by the game):\n{self.h3.memory(obs)}", *h3_parts,
+                      f"NAVIGATION:\n{self.h3.navigation(obs)}"]
         elif mode == "normal":
             parts += [f"STATUS: {status_text(obs)}"]
             if tracker.safety:
@@ -1219,7 +1262,9 @@ class Session:
         if not self.basic:
             notes = "\n".join(f"  [move {n}] {t}" for n, t in self.notes[-8:])
             parts.append(f"YOUR NOTES:\n{notes or '  (none yet)'}")
-            parts.append("ACTIONS YOU CAN TAKE NOW:\n" + "\n".join(f"  {a}: {ALL_ACTIONS[a][1]}" for a in allowed))
+            desc = self.h3.desc if self.h3 and mode == "normal" else {}
+            parts.append("ACTIONS YOU CAN TAKE NOW:\n" + "\n".join(f"  {a}: {desc.get(a) or ALL_ACTIONS[a][1]}"
+                                                                    for a in allowed))
         parts.append("Choose your next action.")
         return "\n\n".join(parts)
 
@@ -1533,7 +1578,13 @@ class Session:
             tracker.last_pray_turn = getattr(self, "_pray_prev", tracker.last_pray_turn)  # the prayer was cancelled
         if action == "pray":
             self._pray_prev = tracker.last_pray_turn
-        if action in MACROS:
+        if self.h3 and mode == "normal" and self.h3.handles(action):
+            macro_msg, reached = self.h3.do(action)
+            if reached:
+                kind, before = "go_down_stairs", reached
+            if macro_msg is None:
+                macro_msg = bytes(game.obs["message"]).decode("latin1").rstrip("\x00").strip()
+        elif action in MACROS:
             if action.startswith("fight_"):
                 macro_msg = self._fight(action[6:])
             elif action == "rest_full":
@@ -1622,7 +1673,10 @@ class Session:
             tracker.up_stairs[after[2]] = after[:2]  # you arrive on the upstairs (items may hide them later)
             tracker.stair_dest.setdefault((int(obs["blstats"][23]), before[2]), {})[before[:2]] = \
                 BRANCHES.get(int(game.obs["blstats"][23]), "another branch")
-        if action in MACROS and after == before and int(game.obs["blstats"][20]) == turn_before:
+        if self.h3:
+            self.h3.after(msg)
+        if (action in MACROS or (self.h3 and self.h3.handles(action))) and after == before \
+                and int(game.obs["blstats"][20]) == turn_before:
             tracker.failed[action] = tracker.step  # did nothing (e.g. a mold blocks the only path): don't offer it again yet
         if action.startswith(("move_", "run_", "explore_", "travel_")) and after == before and mode == "normal":
             if not re.search(r"\b(hit|miss|bite|kill|attack|swap|destroy)", msg.lower()):
@@ -1646,7 +1700,10 @@ def main():
     ap.add_argument("--max-cost", type=float, default=20.0, help="stop a Claude game after this many USD")
     ap.add_argument("--seed", type=int, default=None, help="same seed = same dungeon and character")
     ap.add_argument("--role", default=None, help="fix the character's role, e.g. val (Valkyrie); default: the seed picks it")
-    ap.add_argument("--harness", type=int, default=1, help="2 = bigger actions, more hard safety rules, DUNGEON MEMORY")
+    ap.add_argument("--harness", type=int, default=1, help="2 = bigger actions, more hard safety rules, DUNGEON MEMORY; "
+                                                         "3 = one action per decision (docs/harness-v3-design.md)")
+    ap.add_argument("--race", default=None, help="fix the race, e.g. hum (needs --role)")
+    ap.add_argument("--align", default=None, help="fix the alignment, e.g. law (needs --role)")
     ap.add_argument("--think", action="store_true", help="let Qwen think before each move (slower)")
     ap.add_argument("--basic", action="store_true", help="original agent: no hints or action filtering")
     ap.add_argument("--history", type=int, default=8, help="recent moves to remember")
@@ -1658,7 +1715,8 @@ def main():
     if args.model.startswith("claude-"):
         from dotenv import load_dotenv
         load_dotenv()  # reads ANTHROPIC_API_KEY from .env if present
-    sess = Session(args.seed, args.basic, args.history, role=args.role, harness=args.harness)
+    sess = Session(args.seed, args.basic, args.history, role=args.role, harness=args.harness, race=args.race,
+                   align=args.align)
     cost = 0.0
     os.makedirs("runs", exist_ok=True)
     tag = args.model.replace(":", "-") + ("-basic" if args.basic else "")
@@ -1709,7 +1767,7 @@ def main():
         if args.delay:
             time.sleep(args.delay)
 
-    summary = {"summary": True, "model": args.model, "think": args.think, "basic": args.basic, "seed": args.seed, "role": args.role,
+    summary = {"summary": True, "model": args.model, "think": args.think, "basic": args.basic, "seed": args.seed, "role": args.role, "race": args.race, "align": args.align,
                "harness": args.harness, "effort": args.effort if args.model.startswith("claude-") else None, "cost_usd": round(cost, 4),
                "stop_reason": stop_reason, **sess.summary(), "minutes": round((time.time() - t0) / 60, 1)}
     log.write(json.dumps(summary) + "\n")

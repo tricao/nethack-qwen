@@ -3,7 +3,7 @@
 
 It gives the player exactly the same view and action list the Qwen agent gets.
 
-    .venv/bin/python play_cli.py new    <name> --seed 7 [--role val]  # start a game (--role fixes the class)
+    .venv/bin/python play_cli.py new    <name> --seed 7 [--role val [--race hum --align law]] [--harness 3]
     .venv/bin/python play_cli.py act    <name> <action> "one-sentence reason" --note "memory (optional)"
     .venv/bin/python play_cli.py show   <name>            # print the current view again
     .venv/bin/python play_cli.py status <name>            # JSON summary (for the orchestrator)
@@ -60,7 +60,8 @@ class GameServer:
         item2_from = self.state["item2_from"]
         self.sess = Session(self.state["seed"], full_prompts=full_from == 0, role=self.state.get("role"),
                             harness=self.state.get("harness", 1), harness_rev=self.state.get("harness_rev", 1),
-                            harness_rev_from=self.state.get("harness_rev_from"))
+                            harness_rev_from=self.state.get("harness_rev_from"), race=self.state.get("race"),
+                            align=self.state.get("align"), harness3_rev=self.state.get("harness3_rev"))
         self.sess.tracker.nav_version = 2 if nav2_from == 0 else 1
         self.sess.more_fix = more2_from == 0
         self.sess.tracker.stairs2 = stairs2_from == 0
@@ -243,13 +244,23 @@ def start_server(name):
     sys.exit("ERROR: game server did not start; see runs/%s.server.log" % name)
 
 
+def rules_text(harness):
+    from agent import SYSTEM_PROMPT_SMART, HARNESS2_PROMPT, SYSTEM_PROMPT_V3
+    if harness >= 3:
+        return SYSTEM_PROMPT_V3
+    return SYSTEM_PROMPT_SMART + (HARNESS2_PROMPT if harness >= 2 else "")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("new"); p.add_argument("name"); p.add_argument("--seed", type=int, required=True)
     p.add_argument("--model", default="")
     p.add_argument("--role", default=None, help="fix the role, e.g. val (Valkyrie); default: the seed picks it")
-    p.add_argument("--harness", type=int, default=1, help="2 = bigger actions, more hard safety rules, DUNGEON MEMORY")
+    p.add_argument("--harness", type=int, default=1, help="2 = bigger actions, more hard safety rules, DUNGEON MEMORY; "
+                                                        "3 = one action per decision")
+    p.add_argument("--race", default=None, help="fix the race, e.g. hum (with --role)")
+    p.add_argument("--align", default=None, help="fix the alignment, e.g. law (with --role)")
     p = sub.add_parser("act"); p.add_argument("name"); p.add_argument("action")
     p.add_argument("reason", nargs="?", default=""); p.add_argument("--note", default="")
     for c in ("show", "status", "serve", "stop"):
@@ -262,12 +273,11 @@ def main():
     player = os.environ.get("NETHACK_PLAYER", "")
 
     if args.cmd == "rules":
-        from agent import SYSTEM_PROMPT_SMART, HARNESS2_PROMPT
         from expert_guide import EXPERT_GUIDE
         harness = 1
         if args.name and os.path.exists(os.path.join(RUNS, f"{args.name}.state.json")):
             harness = json.load(open(os.path.join(RUNS, f"{args.name}.state.json"))).get("harness", 1)
-        print(SYSTEM_PROMPT_SMART + (HARNESS2_PROMPT if harness >= 2 else ""))
+        print(rules_text(harness))
         print(EXPERT_GUIDE)
         return
     if args.cmd == "lookup":
@@ -286,11 +296,11 @@ def main():
         if os.path.exists(state_path):
             sys.exit(f"ERROR: game {args.name!r} already exists")
         json.dump({"seed": args.seed, "role": args.role, "model": args.model, "actions": [], "notes": {}, "full_prompts_from": 0, "nav2_from": 0, "more2_from": 0, "stairs2_from": 0, "item2_from": 0, "safety": True,
-                   "harness": args.harness, "harness_rev": __import__("agent").HARNESS_REV},
+                   "harness": args.harness, "harness_rev": __import__("agent").HARNESS_REV, "race": args.race,
+                   "align": args.align, **({"harness3_rev": __import__("harness3").HARNESS3_REV} if args.harness >= 3 else {})},
                   open(state_path, "w"))
         open(log_path, "w").close()
-        from agent import SYSTEM_PROMPT_SMART, HARNESS2_PROMPT
-        print("RULES:\n" + (SYSTEM_PROMPT_SMART + (HARNESS2_PROMPT if args.harness >= 2 else "")).replace(
+        print("RULES:\n" + rules_text(args.harness).replace(
             "Reply with JSON: a SHORT reason (one sentence), the action, and a note.",
             "Reply by running the act command with your action, a short reason and (optionally) --note."))
         print()
