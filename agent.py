@@ -1656,11 +1656,16 @@ class Session:
                 tracker.shops.setdefault(int(game.obs["blstats"][12]), set()).add(shop.group(1))
             if any(t in msg + " " + top for t in ("cursing shoplifters", "chime of a cash register", "someone haggling")):
                 tracker.shop_sound.add(int(game.obs["blstats"][12]))
-        if "staircase up here" in msg and not game.done:
+        if self.h3 and self.h3.rev >= 5:  # rev 5: a walk records stairs where it passed them; only the final
+            msg_here = bytes(game.obs["message"]).decode("latin1").rstrip("\x00") + " " + top  # message is "here"
+            stair_msg = msg_here
+        else:
+            stair_msg = msg
+        if "staircase up here" in stair_msg and not game.done:
             bl = game.obs["blstats"]
             tracker.enter_level(int(bl[12]), int(bl[23]))
             tracker.up_stairs[int(bl[12])] = (int(bl[0]), int(bl[1]))
-        if "staircase down here" in msg and not game.done:  # stairs hidden under items show up only this way
+        if "staircase down here" in stair_msg and not game.done:  # stairs hidden under items show up only this way
             bl = game.obs["blstats"]
             tracker.enter_level(int(bl[12]), int(bl[23]))
             tracker.down_stairs[int(bl[12])] = (int(bl[0]), int(bl[1]))

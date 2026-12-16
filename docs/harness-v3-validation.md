@@ -80,3 +80,21 @@ walk-interrupt bug did not recur. Problems reported, most serious first (none fi
 | 324+ | A Dlvl 5 upstairs labelled "probably Sokoban" (Sokoban is entered from Dlvl 6-9) |
 | 506, 613 | `engrave_elbereth` only offered with a monster in view; `pick_up_all` offered blind on an empty square |
 | 4-9, 59-60, 82-84 | `search_hidden` spot choice still weak (corridor bends, one square apart) |
+
+### Revision 5 (fixes for opus-g78's problems 1-5)
+
+- Stairs: the cause was that a walk's messages were joined and checked once, after the walk, so "There is a
+  staircase down here" seen mid-walk was recorded at the final square. Walks now record stairs step by step.
+  This also explains the Dlvl 5 "probably Sokoban" upstairs.
+- `pick_up_all`: a small menu is drawn over the right of the map, and the harness only read menu lines starting
+  at the left edge, so it selected nothing. The menu is now read from its own column.
+- Corpses: a missile thrown at a monster lands on its corpse, so the square showed the missile; the kill is now
+  dated anyway.
+- Interrupts: `search_here` (5-turn steps), `fight_M` (follows a monster that steps aside).
+- Routing: exploring targets reachable without passing a monster come first; a floating eye seen and then lost in
+  the dark is remembered and never stepped onto.
+- Smaller: `pay`, Elbereth with no monster near, locked doors on shop levels, items embedded in rock.
+
+Not changed: keys can't be applied, boulders aren't pushed by walks, `search_hidden` ranking, shop prices.
+Scripted player, seeds 201-208, deepest levels: 6, 5, 7, 4, 7, 7, 8, 6 (revision 4: 6, 5, 7, 4, 6, 7, 8, 5).
+`opus-g76`, `opus-g77` and `opus-g78` replay identically.

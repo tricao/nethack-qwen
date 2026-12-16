@@ -1,6 +1,6 @@
 # Harness v3: action design
 
-Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 4, behind
+Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 5, behind
 `--harness 3` on `agent.py` and `play_cli.py`. Sections 3-9 describe the harness as built; section 12 lists the
 changes made during review, and section 13 how the build differs from the reviewed design and what is not built yet.
 
@@ -366,7 +366,7 @@ pets beyond swapping places. These can come later if games reach them.
 
 ## 13. Implementation status
 
-`harness3.py`, revision 4 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
+`harness3.py`, revision 5 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
 behind its revision, so older games replay exactly as they were played.
 
 | Revision | Change |
@@ -375,6 +375,7 @@ behind its revision, so older games replay exactly as they were played.
 | 2 | `flee` stops when you are hit (revision 1 compared against NLE's live status array, which changes in place, so it never noticed); Weak or worse with a safe prayer offers only `pray` and eating |
 | 3 | fixes from the validation game `opus-g76` (`docs/harness-v3-validation.md`): own step-by-step walking (section 5.1) for every walk; the "unexplored exit" rule; `explore_auto` runs harness v3's code (revisions 1-2 sent it to harness v2's, by a pattern match); search spots ranked again and corridors beside unexplored rock added; locked and stuck doors; `descend` and the `goto_` stairs actions only with a known way; ITEMS IN VIEW lists statues, items a monster stands on and items with no known way yet (no `goto_` for those); boulders are never items or targets; smudged engravings are read whole; the tooled horn's "Improvise?" is answered yes; a detection map waiting for a key is closed; interrupted corpse eating goes on when nothing threatens; engraving while blind says it can't be checked; a slow monster next to you doesn't stop exploring; `dip_for_excalibur` only with prayer available; a Dlvl 2-4 note that one downstairs may lead to the Gnomish Mines |
 | 4 | from `opus-g77`'s first leg: a walk checks the standard interrupts on the step that arrives too (revision 3 skipped them, so `explore_auto` over targets one step apart never stopped: a fox bit the player from 16 to 3 HP); walks no longer stop for items passed or for the pet's messages (items are listed afterwards); `explore_auto` says when its 10-stretch limit ended it; `pray` offered inside the prayer timeout (certain death otherwise) says it will probably fail |
+| 5 | from `opus-g78`: stairs a walk passes are recorded where they are, not where the walk ended (it had put a Dlvl 4 downstairs, and a phantom "Sokoban" upstairs, on corridor squares); the pick-up menu is read at the column where NetHack draws it over the map (pick_up_all had silently picked nothing from small piles); a kill at range dates its corpse even with the missile lying on top; `search_here` searches in 5-turn steps and stops on the standard interrupts; `fight_M` follows a monster that steps aside (bees, ants); exploring prefers exits reachable without passing a monster; a floating eye that drops out of sight in the dark is remembered for 100 moves and never walked into; `pay` answers "Pay?"; `engrave_elbereth` is also offered with no monster near; locked doors on a shop level are not offered as exits; an item shown inside solid rock is not walked into |
 
 ### Differences from the reviewed design
 
