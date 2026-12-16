@@ -18,7 +18,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 1
+HARNESS3_REV = 2  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 
 M1_POIS, M1_ACID = 0x10000000, 0x8000000
 M2_WERE, M2_HUMAN, M2_ELF, M2_DWARF = 0x4, 0x8, 0x10, 0x20
@@ -706,6 +706,10 @@ class H3:
                               | {A.DOORWAY} or (tx, ty) in doors or (x, y) in doors):
                 continue
             acts[f"move_{d}"] = f"one step {d}"
+        if self.rev >= 2 and hunger >= WEAK and "pray" in acts:
+            # Weak or fainting with a safe prayer: nothing else matters (hard rule, rev 2).
+            acts = {k: v for k, v in acts.items() if k == "pray" or k.startswith("eat")}
+            acts["pray"] += "; you are starving and prayer is safe now, so this or eating is the only choice"
         return acts
 
     # ------------------------------------------------------------------ doing it
@@ -1155,6 +1159,7 @@ class H3:
             obs = game.obs
             bl = obs["blstats"]
             x, y, depth = int(bl[0]), int(bl[1]), int(bl[12])
+            hp0, cond0 = int(bl[10]), int(bl[25])  # numbers now: NLE updates the blstats array in place
             threats = [m for m in self.scan_monsters(obs) if m["status"] in ("hostile", "unknown")]
             near = [m for m in threats if m["dist"] <= 6]
             if not near:
@@ -1195,11 +1200,14 @@ class H3:
             msgs += m
             if not ok or int(game.obs["blstats"][12]) != depth:
                 break
-            if int(game.obs["blstats"][25]) & ~int(bl[25]) & STATUS_BITS:
+            if int(game.obs["blstats"][25]) & ~(cond0 if self.rev >= 2 else int(bl[25])) & STATUS_BITS:
                 msgs.append("(stopped: new status effect)")
                 break
             if (int(game.obs["blstats"][0]), int(game.obs["blstats"][1])) == (x, y):
                 msgs.append("(could not move)")
+                break
+            if self.rev >= 2 and int(game.obs["blstats"][10]) < hp0:
+                msgs.append("(stopped: hit while fleeing, the monster is keeping up)")
                 break
         return f"(fled {steps} step(s)) " + " | ".join(msgs[-5:])
 
