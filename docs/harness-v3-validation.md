@@ -43,3 +43,19 @@ character in notes is the shell's, not the harness's.
   5); revision 2 stalled on Dlvl 1-2 on four seeds.
 - `opus-g76` (revision 2) and `opus-g75` (harness v2) replay with identical screens and actions at every move.
 - Revision 3 games replay with identical prompts (two scripted games, 101 and 200 moves).
+
+## opus-g77 (revision 3), first leg
+
+Lawful human Valkyrie, seed 77. After 80 moves: Dlvl 4, XL 2, alive. The leg found a serious revision 3 bug:
+
+| Move | Problem | Revision 4 |
+|---|---|---|
+| 57 | `explore_auto` kept walking while a fox bit six times (HP 16 to 3) | The walk skipped its interrupt checks on the step that reached each target; with targets one step apart it never checked. Now checked on arrival too |
+| 57-58 | `pray` offered 600 turns after the last prayer | By design (offered when death is otherwise likely), but the description now says it will probably fail |
+| 40, 64, 10 | Walks stopped for items passed and for the pet's messages | No longer; items are listed afterwards |
+| 7-29 | `explore_auto` ended after 10 stretches without saying why | Says so |
+| 30 | "The kobold hits!" with no monster shown | Not reproduced; left open |
+| 49, 66 | Killed fox and coyote left no corpse in ITEMS | Small monsters often leave no corpse; not a bug |
+
+`opus-g77` stays saved on revision 3; the next validation game runs on revision 4. Scripted player on seeds 201-208:
+deepest levels 6, 5, 7, 4, 6, 7, 8, 5 with revision 4. `opus-g77` and `opus-g76` replay identically.

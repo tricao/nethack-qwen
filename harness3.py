@@ -22,9 +22,11 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 3  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 4  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
+#                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
+#                      over 1-step targets never stopped); walks don't stop for items or pet messages; honest pray text
 
 M1_POIS, M1_ACID = 0x10000000, 0x8000000
 M2_WERE, M2_HUMAN, M2_ELF, M2_DWARF = 0x4, 0x8, 0x10, 0x20
@@ -33,6 +35,8 @@ STATUS_BITS = nh.BL_MASK_STUN | nh.BL_MASK_CONF | nh.BL_MASK_BLIND | nh.BL_MASK_
 FEATURES = {27: "altar", 29: "throne", 30: "sink", 31: "fountain"}
 HUNGRY, WEAK = 2, 3
 TRAPS = set(range(42, 65))  # cmap indices of the trap symbols (arrow trap ... vibrating square)
+PET_MSG = re.compile(r"^(The|Your) (little dog|dog|large dog|kitten|housecat|large cat|pony|horse|warhorse)\b|"
+                     r"You swap places|You stop\.  Your")
 SLOW = 3  # monsters slower than this (molds 0, floating eyes and lichens 1) can't follow you: walking past is fine  # blstats hunger: 0 Satiated, 1 Not hungry, 2 Hungry, 3 Weak, 4 Fainting
 
 STEALS = {"water nymph": "STEALS an item and teleports: kill it fast or keep it away",
@@ -112,6 +116,9 @@ class Watch:
         if new:
             return f"new monster in view: {new[0]}"
         for t in msgs:
+            if self.h3.rev >= 4 and (PET_MSG.search(t) or re.search(
+                    r"You see here|There are (?:several|many) objects here|Things that are here|You feel here", t)):
+                continue  # rev 4: items you pass are listed afterwards; your pet's doings don't stop you
             if re.search(r"You see here|There are (?:several|many) objects here|Things that are here", t):
                 key = (int(bl[12]), int(bl[0]), int(bl[1]))
                 if key not in self.h3.seen_piles:
@@ -141,6 +148,7 @@ class H3:
         self.bad = {}            # (depth, x, y) -> step an exploration target could not be reached
         self.obj_mem = {}        # (depth, x, y) -> last item seen there (a monster may stand on it now)
         self.targets_now = []    # exploration targets of the current view (explore_N)
+        self.arrive_why = None   # rev 4: an interrupt seen on the step that arrived
         self.walk_msgs = []
 
     @property
@@ -590,6 +598,12 @@ class H3:
         # Emergencies first.
         if self.prayer_ok(obs, mons):
             acts["pray"] = "pray to your god (it fixes HP 1/7 or less, Weak hunger, illness, stoning, lycanthropy)"
+            last, turn = tracker.last_pray_turn, int(bl[20])
+            timeout_ok = (last < 0 and turn > 300) or (last >= 0 and turn - last > 1000)
+            if self.rev >= 4 and (not timeout_ok or turn < self.luck_bad_until):
+                acts["pray"] += ("; you prayed only recently or your Luck is bad, so it will PROBABLY FAIL (and anger your god): offered "
+                                 "only because you are likely to die otherwise - Elbereth, fleeing or a healing "
+                                 "potion are better if you have them")
         heal = A.healing_potion(obs)
         if heal and hp < maxhp:
             acts["quaff_healing"] = f"drink your best known healing potion ({heal[0]} - {heal[1]})"
@@ -1519,6 +1533,8 @@ class H3:
                     return "(a boulder there won't move)", msgs
                 continue
             if now in goals:
+                if self.rev >= 4:
+                    self.arrive_why = watch.check(m)  # explore_auto stops on it; a goto has arrived anyway
                 return None, msgs
             why = watch.check(m)
             if why:
@@ -1579,7 +1595,10 @@ class H3:
         """Walk to one exploration target. Returns (why it stopped or None, messages, keep exploring?)."""
         depth = int(self.game.obs["blstats"][12])
         _, tx, ty, kind = target
+        self.arrive_why = None
         r, m = self.walk({(tx, ty)}, watch=watch)
+        if r is None and self.arrive_why:
+            return f"(stopped: {self.arrive_why})", m, False
         if r is None or r.startswith("(stopped"):
             return r, m, r is None
         if "locked" in r:
@@ -1613,6 +1632,9 @@ class H3:
             if A.n_downstairs(game.obs) > downs0:
                 msgs.append("(found a downstairs)")
                 break
+        else:
+            if self.rev >= 4:
+                msgs.append("(10 stretches walked: more exits left)")
         return f"(explored {hops} stretch(es)) " + " | ".join(msgs[-6:])
 
     def hidden_spots3(self, obs):
