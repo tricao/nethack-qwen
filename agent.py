@@ -178,6 +178,10 @@ Reply with JSON: a SHORT reason (one sentence), the action, and a note.
 The note is your long-term memory: write something worth remembering for later moves (e.g. "Dlvl 2: shop in
 the south room; locked door east of start") or an empty string. Your recent notes are shown to you each move."""
 
+# Revision of harness v2's behaviour, saved with each game so old games replay exactly as they were played.
+# 1: as first played (opus-g70, g71). 2: fight_ asks before attacking a peaceful monster.
+HARNESS_REV = 2
+
 HARNESS2_PROMPT = """
 
 Bigger actions are offered when they make sense: fight_<direction> keeps attacking one monster, rest_full rests
@@ -1123,10 +1127,12 @@ class Game:
 class Session:
     """One game plus everything the agent remembers about it. Shared by agent.py and play_cli.py."""
 
-    def __init__(self, seed=None, basic=False, history_len=8, full_prompts=True, role=None, harness=1):
+    def __init__(self, seed=None, basic=False, history_len=8, full_prompts=True, role=None, harness=1,
+                 harness_rev=HARNESS_REV):
         self.game = Game(seed, full_prompts, role)
         self.tracker = Tracker()
         self.tracker.harness2 = harness >= 2
+        self.harness_rev = harness_rev
         self.game.on_move = lambda d, x, y: self.tracker.visited.setdefault(d, set()).add((x, y))
         self.basic = basic
         self.history_len = history_len
@@ -1292,8 +1298,16 @@ class Session:
         for _ in range(12):
             if monster_at(game.obs["glyphs"], x + dx, y + dy) is None:
                 break
-            game.press("F")
-            game.press(key)
+            if swings == 0 and self.harness_rev >= 2:
+                game.press(key)  # a plain move first: unlike F, it asks "Really attack?" about a peaceful monster
+                if "Really attack" in screen_text(game.obs).splitlines()[0]:
+                    game.press("\x1b")  # answers no...
+                    if "Really attack" in screen_text(game.obs).splitlines()[0]:
+                        game.press("\x1b")  # ...and clears the question off the message line (no game time)
+                    return "(it is peaceful: not attacked)"
+            else:
+                game.press("F")
+                game.press(key)
             swings += 1
             ok, m = self._settle()
             msgs += m

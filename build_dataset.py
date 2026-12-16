@@ -35,7 +35,8 @@ def replay_prompts(name):
     more2_from = state.get("more2_from", len(state["actions"]))
     stairs2_from = state.get("stairs2_from", len(state["actions"]))
     item2_from = state.get("item2_from", len(state["actions"]))
-    sess = Session(state["seed"], full_prompts=full_from == 0, role=state.get("role"), harness=state.get("harness", 1))
+    sess = Session(state["seed"], full_prompts=full_from == 0, role=state.get("role"), harness=state.get("harness", 1),
+                   harness_rev=state.get("harness_rev", 1))
     sess.tracker.nav_version = 2 if nav2_from == 0 else 1
     sess.more_fix = more2_from == 0
     sess.tracker.stairs2 = stairs2_from == 0

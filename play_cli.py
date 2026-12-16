@@ -59,7 +59,7 @@ class GameServer:
             self.save()
         item2_from = self.state["item2_from"]
         self.sess = Session(self.state["seed"], full_prompts=full_from == 0, role=self.state.get("role"),
-                            harness=self.state.get("harness", 1))
+                            harness=self.state.get("harness", 1), harness_rev=self.state.get("harness_rev", 1))
         self.sess.tracker.nav_version = 2 if nav2_from == 0 else 1
         self.sess.more_fix = more2_from == 0
         self.sess.tracker.stairs2 = stairs2_from == 0
@@ -285,7 +285,7 @@ def main():
         if os.path.exists(state_path):
             sys.exit(f"ERROR: game {args.name!r} already exists")
         json.dump({"seed": args.seed, "role": args.role, "model": args.model, "actions": [], "notes": {}, "full_prompts_from": 0, "nav2_from": 0, "more2_from": 0, "stairs2_from": 0, "item2_from": 0, "safety": True,
-                   "harness": args.harness},
+                   "harness": args.harness, "harness_rev": __import__("agent").HARNESS_REV},
                   open(state_path, "w"))
         open(log_path, "w").close()
         from agent import SYSTEM_PROMPT_SMART, HARNESS2_PROMPT
