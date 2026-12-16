@@ -253,7 +253,7 @@ def main():
     p.add_argument("reason", nargs="?", default=""); p.add_argument("--note", default="")
     for c in ("show", "status", "serve", "stop"):
         p = sub.add_parser(c); p.add_argument("name")
-    sub.add_parser("rules")
+    p = sub.add_parser("rules"); p.add_argument("name", nargs="?", help="a game: adds its harness's extra rules")
     p = sub.add_parser("lookup", help="monster encyclopedia (does not use a move)"); p.add_argument("monster", nargs="+")
     args = ap.parse_args()
     os.makedirs(RUNS, exist_ok=True)
@@ -261,9 +261,12 @@ def main():
     player = os.environ.get("NETHACK_PLAYER", "")
 
     if args.cmd == "rules":
-        from agent import SYSTEM_PROMPT_SMART
+        from agent import SYSTEM_PROMPT_SMART, HARNESS2_PROMPT
         from expert_guide import EXPERT_GUIDE
-        print(SYSTEM_PROMPT_SMART)
+        harness = 1
+        if args.name and os.path.exists(os.path.join(RUNS, f"{args.name}.state.json")):
+            harness = json.load(open(os.path.join(RUNS, f"{args.name}.state.json"))).get("harness", 1)
+        print(SYSTEM_PROMPT_SMART + (HARNESS2_PROMPT if harness >= 2 else ""))
         print(EXPERT_GUIDE)
         return
     if args.cmd == "lookup":

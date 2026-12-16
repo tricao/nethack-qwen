@@ -182,7 +182,8 @@ HARNESS2_PROMPT = """
 
 Bigger actions are offered when they make sense: fight_<direction> keeps attacking one monster, rest_full rests
 until healed, explore_auto explores until something happens, descend walks to the known downstairs and goes down,
-eat_food eats your best food. Each stops by itself when something needs your decision. Prefer them to single steps.
+eat_food eats your best food, search_hidden searches the most promising spot for a hidden passage, kick_door kicks
+open a locked door. Each stops by itself when something needs your decision. Prefer them to single steps.
 Some unsafe moves are never offered: attacking monsters whose touch hurts you, throwing your wielded weapon or (unless
 taming a dog or cat) your food, zapping an unidentified wand in a direction with no monster, and attacking peacefuls.
 The DUNGEON MEMORY section is kept up to date by the game: trust it over old notes."""
