@@ -98,3 +98,24 @@ walk-interrupt bug did not recur. Problems reported, most serious first (none fi
 Not changed: keys can't be applied, boulders aren't pushed by walks, `search_hidden` ranking, shop prices.
 Scripted player, seeds 201-208, deepest levels: 6, 5, 7, 4, 7, 7, 8, 6 (revision 4: 6, 5, 7, 4, 6, 7, 8, 5).
 `opus-g76`, `opus-g77` and `opus-g78` replay identically.
+
+## opus-g79 (revision 5)
+
+Lawful human Valkyrie, seed 79, 14 legs. Died on Dlvl 20 at turn 6,333, move 1,089, XL 8, score 11,504: turned to
+stone by a cockatrice after a booby-trapped door woke a treasure zoo and a second prayer, 13 turns after the first,
+failed. The deepest and highest-scoring game of the project (the previous best was Dlvl 11, score 11,361). Revision
+5's fixes held: no wrong stairs, `pick_up_all` worked on piles, no walk into damage. Problems reported, grouped,
+most serious first (not fixed yet):
+
+| Moves | Problem |
+|---|---|
+| 881-909 | Tins are never offered as food: the character fainted from hunger with a tin in the pack |
+| 327-329 | My revision 5 floating-eye memory is not cleared when the eye dies: `goto_` refused near it afterwards |
+| 372, 814 | "More confident in your weapon skills" but no skill was ever advanced: `enhance` likely has the same menu-column bug `pick_up_all` had |
+| 1045, 1054 | Other menus: no next page in the identify menu; no "look inside" for a bag |
+| 233, 597, 929, 1067-1070 | Game questions left to the player: "Call a ... potion:", "What do you want to zap?" after a non-directional wand, "trouble lifting... Continue?" for heavy gold |
+| 400, 558, 625-640 | Resting: `rest_full` on Elbereth keeps resting while monsters with ranged attacks arrive (a red naga breathed fire); `search_here` stops every few turns next to scared monsters; sleeping monsters aren't marked |
+| 161-180, 708-717, 770, 922-956 | Exploring: about 9 squares per call in dark corridors (10-stretch cap); diagonal squeezes too narrow for a heavy pack; locked doors fall off the 4-target list; dark rooms on the Rogue level not explored and doorways there block diagonals |
+| 139, 458, 775, 873 | Arrival: items and stairs under items on the arrival square not shown; upstairs recorded one square off once |
+| 1001, 663, 1071-1089 | Missing actions: zapping digging at a wall or down; drop; `quaff_` withdrawn with monsters near (an unknown potion could not be tried while turning to stone) |
+| 546, 718, 915 | Elbereth not offered again after a misspelled one; `pray` description said both "will probably fail" and "safe now" |
