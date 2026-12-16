@@ -128,3 +128,30 @@ a fast character can engrave without the turn counter moving, and the harness to
 Not changed: exploring (dark corridors, tight diagonals when heavy, locked doors falling off the target list, the
 Rogue level), boulders, keys, #force, sleeping monsters not marked, single-item pick-up.
 Scripted player, seeds 201-208: 6, 5, 7, 4, 7, 7, 8, 5. `opus-g77`, `opus-g78` and `opus-g79` replay identically.
+
+## opus-g80 (revision 6)
+
+Lawful human Valkyrie, seed 80, 18 relay legs. Died on Dlvl 13 at turn 7,870 (move 1,383), killed by soldier
+ants while standing in a doorway open on both sides; score 10,383. About 700 moves were spent stuck on Dlvl 9-10:
+Dlvl 10's downstairs were at the far east end of a corridor the player only found after a peaceful dwarf lord
+dug into it. Revision 6's fixes held up where they came into play: #enhance advanced long sword to Skilled, tins
+and the floating-eye memory caused no trouble, prayer cured stoning, lycanthropy and hunger.
+
+Problems found, most serious first (per-leg notes: scratchpad `g80_issues.md`, copied below in summary):
+
+| # | Problem | Moves |
+|---|---|---|
+| 1 | `fight_M` hidden after an attack that took no game turn (fast character): marked "did nothing"; with `move_` into monsters never offered, sometimes no attack action existed. A second case after a kill that did take time is not yet explained. | 1181-1199, 1228-1230 |
+| 2 | Exploring misses visible corridor stubs, corridors ending at boulders, nearby lit rooms and a diagonal closed door; reports "no unexplored exits" with a third of the map blank | 521, 862, 1322, 1340, 1377, many legs on Dlvl 10 |
+| 3 | `search_hidden` prefers walls facing explored areas; walls facing blank map are where hidden doors were found | 104-159, 1340-1343 |
+| 4 | Walks remember only floating eyes: `explore_auto` walked into an out-of-view panther; walks stop next to a chickatrice | 784, 462-464 |
+| 5 | Stairs hidden under items are not detected (Dlvl 3, about 150 moves lost) | 171 |
+| 6 | Stale screens: an answered question stays on screen and is offered again (a second `y` became a move); a "Call a scroll" prompt left open; stale "You see here" messages | 700-703, 334, 875, 1299 |
+| 7 | Corpse ages wrong when an old corpse lies on the kill square or under a monster; rotten ape eaten as "fresh" | 718, 868, 1209-1236 |
+| 8 | Elbereth: offered in a doorway (fails, turn lost - this preceded the death); misspelled often while being hit; smudged by walking onto it; reasons for "smudged" not given | 1383, 1122-1131, 1081, 1237 |
+| 9 | Polymorph (lycanthropy): wield/wear/engrave offered in wolf form; wolf HP treated as real HP; worn ring offered to put on | 606-657 |
+| 10 | Engulfed: no monster listed, explore offered | 370, 728, 854 |
+| 11 | Shops on the level forbid kicking any locked door (a hidden locked door could not be opened) | 88 |
+| 12 | Missing actions: walk to a map square, zap at yourself, #force, single-item pick-up, drop rocks, sell | various |
+| 13 | Smaller: bag of tricks leaves a stray prompt; dried-up fountain still listed; FOOD counts stacks and gives no fainting warning; eat_food picks old eggs; monsters reported fleeing but not listed | various |
+| 14 | `expert_guide.py` still says the game enforces XP level + 2 as a depth limit (out of date since the no-limit decision) | rules text |
