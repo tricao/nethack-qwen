@@ -24,6 +24,7 @@ cp .env.example .env   # only needed for the Claude backend (--model haiku/sonne
 | `agent.py` | One model plays a game: Ollama (`--model qwen3:4b`) or Claude (`--model haiku/sonnet/opus`). `--help` lists the options. |
 | `run_qwen_loop.sh [seed]` | Qwen plays game after game (seed, seed+1, …) until `runs/STOP` exists. |
 | `play_cli.py` | Plays one move per command, so an outside agent (e.g. a Claude subagent) can be the player. Supports relay play across several players. |
+| `harness3.py` | Harness v3 (`--harness 3`): the view and actions described in [docs/harness-v3-design.md](docs/harness-v3-design.md). |
 | `relay_status.py` | One-line status for every long game in `runs/`. |
 | `analyze.py` | Compares runs over their first N moves. |
 | `build_dataset.py` | Replays the Claude relay games into fine-tuning data in `datasets/`. |
@@ -31,6 +32,20 @@ cp .env.example .env   # only needed for the Claude backend (--model haiku/sonne
 | `shim/fixedclock.c` | `LD_PRELOAD` shim that freezes the clock so replays stay identical; compiled automatically on first use. |
 
 Results from the first comparison round are in [ANALYSIS.md](ANALYSIS.md).
+
+## Harness versions
+
+The harness is what turns the game into a text view and a list of allowed actions. `agent.py` and
+`play_cli.py new` take `--harness N`; each game saves its version and revision, so old games replay exactly.
+
+| Version | Actions |
+|---|---|
+| 1 (default) | single steps and raw commands; item commands ask for a letter and a direction (`key_<x>`, `dir_<dir>`); a depth limit (Dlvl <= XP level + 2) |
+| 2 | adds multi-step actions (`fight_<dir>`, `explore_auto`, `rest_full`, `descend`, `eat_food`, `search_hidden`, `kick_door`), more hard safety rules and DUNGEON MEMORY; same depth limit |
+| 3 | one action per decision, naming monsters, items and features (`fight_M1`, `throw_b_at_M2`, `goto_I1`, `eat_e`); no depth limit; see [docs/harness-v3-design.md](docs/harness-v3-design.md) |
+
+New data-collection games are lawful human Valkyries on harness 3:
+`play_cli.py new <name> --seed N --role val --race hum --align law --harness 3`.
 
 ## Fine-tuning Qwen on the Claude games
 

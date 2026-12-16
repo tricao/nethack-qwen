@@ -1,0 +1,45 @@
+# Harness v3 validation games
+
+## opus-g76 (revision 2)
+
+Lawful human Valkyrie, seed 76, played by Opus in 7 relay legs of up to 80 moves. Died on Dlvl 6 (the Oracle level)
+at turn 3394, move 533, score 952: a water demon from the third Excalibur dip zapped lightning; blinded, the player's
+Elbereth failed and prayer had been used 560 turns earlier. Each leg reported the interface problems it hit.
+
+What worked: monster ids with peaceful/hostile/tame from the game, `fight_M`, Elbereth plus `rest_full` (saved the
+character at least five times), prayer for hunger, eating a floating eye for telepathy. `move_<dir>` was still 26% of
+the moves (139 of 533): exploring and walking around monsters did not work well enough.
+
+### Problems reported, and what revision 3 does about them
+
+| Leg / move | Problem | Revision 3 |
+|---|---|---|
+| 2: 92-115; 3: 202-233 | "No unexplored exits left" while a dark corridor was unseen; exploring circled corridors already walked | Walking is step by step, so every square walked is recorded (travel's guessed paths marked the wrong squares); new "unexplored exit" rule (design 5.1) |
+| 2: 111; 4: 282-285; 5: 321-361; 6: 448-454 | `search_hidden` picked far, repeated or poor spots (bends that are not dead ends); hidden passages were found by searching by hand | Spots re-ranked: nearest reachable first, dead ends favoured, bends excluded, corridors beside unexplored rock added, the sticky target dropped |
+| 3: 161-176; 4: 248-265 | `goto` and `explore` stopped at every step next to a floating eye or mold, or routed through a doorway a monster stood in | Paths go around monsters; a monster slower than speed 3 next to you no longer stops a walk or hides `explore_auto` |
+| 1: 77; 6: 418 | Diagonal step out of an intact doorway refused | Own walking knows every door seen, also ones first seen during the walk; doorless doorways allow diagonal steps (they do in NetHack). Found while testing: `explore_auto` had always run harness v2's code |
+| 6: 406-408 | After a boulder would not move, no `move_<dir>` was left | The rule above (the square in a doorway was doorless); boulders that would not move are remembered and walked around |
+| 1: 65-69 | `descend` failed silently when a shopkeeper blocked the door | Walks say why they stop ("the peaceful shopkeeper ... is in the way") |
+| 2: 120; 5: 383 | Locked doors only kickable after `explore` bumped them; "The door resists!" | "This door is locked" from opening or walking into a door makes it kickable; a stuck door is tried up to 6 times and called stuck |
+| 2: 136-140; 4: 306; 5: 395-399 | Statues looked like monsters; thrown darts, items under monsters and a corpse missing from ITEMS | Statues listed as items (never picked up); items a monster stands on remembered and listed; 8 items instead of 6 |
+| 4: 254 | Gold detection's map waited for a key; detected gold not listed | Escape after reading, drinking or applying; items with no known way are listed without `goto_` |
+| 4: 304-305 | A smudged engraving appeared as an item | The engraving is read whole before the line is split |
+| 4: 269; 7: 530-532 | The tooled horn asked "Improvise?"; my briefing told the player to answer n (wrong: only y scares) | Answered y by the harness |
+| 7: 485 | Eating a corpse stopped after "tastes terrible" | Goes on eating, up to 3 times, when no hostile is within 6 squares |
+| 6: 442 | `search_here` said 15 turns when 4 ran | Reports the turns that really passed |
+| 7: 533 | `engrave_elbereth` while blind: "(engraving failed)" | Says it can't be read back; the description warns blind letters often come out wrong |
+| 7: 528-533 | Excalibur dips with prayer used 560 turns earlier; a water demon killed the character | `dip_for_excalibur` only while prayer is available |
+| 1: 13-14 | The first downstairs found on Dlvl 2 led to the Gnomish Mines | DUNGEON MEMORY notes that on Dlvl 2-4 one downstairs may lead to the Mines (they can't be told apart before going down) |
+
+Not changed: shop items show no price in ITEMS IN VIEW (the price shows when you stand on them); the status line's
+`T:` can lag the STATUS turn by a few turns (NetHack updates the bottom line lazily); a floating eye that seemed to
+keep pace (leg 5) could not be explained from the log; long notes are cut at 200 characters by design; the `$`
+character in notes is the shell's, not the harness's.
+
+### Checks before the next game
+
+- A scripted player (fixed rules, not a good player) on held-out seeds 201-208, 250 decisions each: revision 3
+  reached deeper than revision 2 on 5 of 8 seeds (deepest levels 5, 4, 8, 3, 7, 4, 12, 3 against 1, 5, 2, 5, 2, 9, 2,
+  5); revision 2 stalled on Dlvl 1-2 on four seeds.
+- `opus-g76` (revision 2) and `opus-g75` (harness v2) replay with identical screens and actions at every move.
+- Revision 3 games replay with identical prompts (two scripted games, 101 and 200 moves).

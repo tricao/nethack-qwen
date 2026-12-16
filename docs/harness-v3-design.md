@@ -1,7 +1,8 @@
 # Harness v3: action design
 
-Status: approved by the owner (decisions in section 10). Implementation: `harness3.py`, revision 1 (section 13). Applies to `agent.py` / `play_cli.py`, behind `--harness 3`.
-Changes from earlier drafts are listed in section 12.
+Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 3, behind
+`--harness 3` on `agent.py` and `play_cli.py`. Sections 3-9 describe the harness as built; section 12 lists the
+changes made during review, and section 13 how the build differs from the reviewed design and what is not built yet.
 
 ## 1. Purpose
 
@@ -63,213 +64,245 @@ whatever happens", "use the best item for this situation", "flee and go upstairs
 Every multi-step action stops and returns control when any of these happen:
 
 - a hostile monster comes into view **that was not already listed**, or any hostile becomes adjacent;
-- HP drops (except inside `fight_M<n>`, which has its own thresholds, section 5.2);
-- a hunger status change, a new status effect (Stun, Conf, Blind, Hallu, Burdened or worse), a level change;
-- a message that is not on the routine list (routine: "You hear ...", "You swap places with ...", "You see here
-  <item already known>", door/footstep noises). Any "You feel ..." message is never routine;
-- stepping on an item **not seen before** or on a trap;
+- HP drops (except inside `fight_M<n>`, `flee` and `rest_full` on Elbereth, which have their own rules);
+- you get hungrier, a new status effect (Stun, Conf, Blind, Hallu, food poisoning, illness, stoning, sliming,
+  strangling), a level change;
+- a message that is not on the routine list (routine: "You hear ...", swapping places with or being blocked by a
+  pet, door and feature descriptions, "You read ...", "Welcome to ..."). Any "You feel ..." message is never
+  routine, and a trap announces itself with a message;
+- stepping on a pile of items **not reported before**;
 - any question or menu the harness does not answer by rule (section 5.7).
 
-## 4. What the model sees (additions)
+## 4. What the model sees
 
-Actions name things, so the view lists them with short ids for this decision:
+In normal play the v3 prompt has these sections: SCREEN, STATUS, FOOD, DUNGEON MEMORY, the v3 lists below,
+NAVIGATION, INVENTORY, YOUR RECENT MOVES, YOUR NOTES, and ACTIONS YOU CAN TAKE NOW (each action with a one-line
+description). When the game asks a question, the prompt shows the question instead of the lists (section 5.7). The
+system prompt is `SYSTEM_PROMPT_V3` in `agent.py`; `play_cli.py rules <game>` prints it for v3 games.
+
+Actions name things, so the view lists them with ids that are valid for this decision only:
 
 ```
-MONSTERS IN VIEW:
-  M1 jackal          2 east            adjacent: no  in line: yes  hostile  speed 12 (you 12)
-  M2 floating eye    3 north, 1 west   adjacent: no  in line: no   hostile  speed 1   NEVER MELEE (paralysis)
-  M3 nymph           4 west            adjacent: no  in line: yes  hostile  speed 12  STEALS items: kill fast or Elbereth
-  M4 little dog      1 south           adjacent: yes                tame
+MONSTERS IN VIEW (nearest first; the ids are for this move only):
+  M1 jackal: 2 east, hostile, speed 12 (you 12), level 0, AC 7, in line. <short danger note>
+  M2 floating eye: 3 north, 1 west, hostile, speed 1 (you 12), level 2, AC 9. NEVER MELEE (its gaze paralyzes you ...)
+  M3 wood nymph: 4 west, hostile, speed 12 (you 12), level 3, AC 9, in line. STEALS an item and teleports: ...
+  M4 little dog: 1 south, tame, speed 18 (you 12), level 2, AC 6, ADJACENT
 ITEMS IN VIEW:
-  I1 ) 2 daggers      4 east (12 steps)
-FEATURES IN VIEW:
-  F1 { fountain       6 west (8 steps)
-ON THIS SQUARE: a jackal corpse (fresh: killed 2 turns ago)
-ENGRAVING HERE: Elbereth (you are standing on it; attacking from here erases it)
+  I1 2 daggers: 4 east (12 steps)
+FEATURES:
+  F1 fountain: 6 west (8 steps)
+ON THIS SQUARE: a jackal corpse (fresh, died 2 turns ago)
+ENGRAVING HERE: "Elbereth" (you stand on Elbereth: most monsters won't attack you in melee; attacking or firing from
+here erases it)
 ```
 
-- **Peaceful / hostile / tame** comes from the game: the harness farlooks (`;`, move the cursor to the monster, `.`;
-  no game time) each monster when first seen and re-checks after anything that can change it (you attacked it,
-  read/quaff/pray, it was hit by your missile, a level change). While hallucinating, status is shown as `unknown`;
-  remembered or invisible-monster markers (`I`) are `unknown`. `fight_M` still makes the first blow a plain move
-  (as v2 does), so a stale status cannot attack a peaceful: the game's "Really attack?" is answered no.
-- **Speed** is shown next to yours so the model can judge whether running away works.
-- **Threat tags** (one phrase each) from a fixed table: NEVER MELEE (floating eye, gas spore - explodes 4d6 over the
-  3x3 around it when killed, cockatrice,
-  chickatrice, green/yellow/red mold, spotted jelly, brown mold and blue jelly unless cold resistant), STEALS
-  (nymphs, leprechauns: gold), EXPLODES (gas spore: when killed; yellow light: "blinds you if it reaches you - kill it at range or before it
-  acts", melee is allowed), PASSIVE (acid blob corrodes weapon),
-  POISONOUS (bite/sting Str loss), FAST (speed > yours), MULTI-ATTACK (3+ attacks: jaguar, rothe, owlbear, soldier
-  ant...), IGNORES ELBERETH (@ humans and elves, minotaurs, shopkeepers, guards, priests).
-- **Corpse age**: the harness records the turn it saw each monster die. Shown as fresh (< 30 turns), aging (30-50: "may
-  be rotten - you can pass out; not with hostiles near"), old (> 50) or unknown (not seen dying). Lichen and lizard corpses never rot and are shown as "never rots".
-- **Floor items** are shown on arrival (no `look_here` needed). **Features** (fountain, altar, sink, throne) get ids.
-- Ids are positional per decision (M1 = nearest). The action text repeats the name (`fight_M1 (jackal)`); the
-  harness refuses an action whose id no longer matches the named monster.
-- **Prayer line** stays as in v2: "Prayer: last prayed N turns ago / not used yet", plus "Luck may be bad" after a
-  Luck-losing event (section 5.3).
+- **Lists**: at most 8 monsters, 6 items (only ones you can walk to; revision 3: 8 items, also statues, items a monster
+  stands on and items with no known way yet, marked so) and 4 features (fountain, altar, sink, throne),
+  nearest first. A remembered invisible monster (`I`) is listed as "unseen monster" with status `unknown`.
+- **Peaceful / hostile / tame** comes from the game's own description of each square (NLE's screen descriptions,
+  the same text the farlook command `;` gives), read again at every decision, so it is never stale. Pets come from
+  the pet glyph. While hallucinating every status is `unknown`. `unknown` monsters are treated as hostile by the
+  offer rules. `fight_M` still makes the first blow a plain move, so a monster that turns out to be peaceful
+  triggers the game's "Really attack?", which the harness answers no.
+- **Speed, level and AC** come from the monster's NetHack data; the player's speed is shown as 12.
+- **Threat tags** (not shown for pets): NEVER MELEE (the v2 table: floating eye - lifted while you are blind -, gas
+  spore, cockatrice, chickatrice, green/yellow/red mold, spotted jelly; brown mold and blue jelly unless cold
+  resistant); PASSIVE (acid blob corrodes your weapon); STEALS (nymphs, monkey; leprechaun: gold); EXPLODES (gas
+  spore when killed - kill it from 2+ squares away; yellow light "blinds you if it reaches you: kill it at range or
+  before it acts (melee is fine)"; black light: hallucination); FAST (speed > 12); MULTI-ATTACK (a fixed list:
+  jaguar, rothe, owlbear, soldier ant, apes, trolls, jabberwock, ...); POISONOUS (its corpse is poisonous);
+  IGNORES ELBERETH (every @, minotaurs, shopkeepers, guards, priests, the Riders). A monster with no tag gets a
+  short danger note from `monster_info.py` instead.
+- **Corpse age**: the harness records the turn it saw each monster die (a kill message, then a corpse of that
+  monster on the square where it stood). Shown as fresh (< 30 turns), aging (30-50: "may be rotten, you can pass
+  out"), old (> 50: unsafe) or "age unknown: not safe to eat". Lichen and lizard corpses "never rot".
+- **ON THIS SQUARE and ENGRAVING HERE** come from looking at the square (`:`, no game time) whenever the harness
+  saw an item here or you stand where you engraved Elbereth. Any engraving is shown; the Elbereth note is added
+  when the text is exactly Elbereth.
+- **DUNGEON MEMORY**: per level, whether the downstairs are found and which shops were seen; experience level and
+  the XP needed for the next one; the prayer line ("not used yet - too early until about turn 300", "last prayed
+  on turn N - NOT reliable again until about turn N+1000", or "should work again in real trouble"); "Luck may be
+  bad" after a Luck-losing event (section 5.3). There is no depth limit (section 10).
+- **NAVIGATION**: which branch you are in (Gnomish Mines, Sokoban), where the downstairs are, the unexplored exits
+  (`explore_<n>`), "No unexplored exits left: hidden passages are likely (search_hidden)", and how many moves were
+  spent on this level once it is over 150.
 
 ## 5. The action set
 
-Each action is offered only when its condition holds. Every multi-step action uses the standard interrupts.
+Each action is offered only when its condition holds. "Hostile" below includes `unknown`. Multi-step actions stop
+by themselves (the standard interrupts, section 3.1, unless the action lists its own stop rules).
 
 ### 5.1 Explore and travel
 
+All walking (revision 3) is step by step along the harness's own shortest path over the known map, re-planned after
+every step: around monsters other than pets, boulders, boulders that would not move, locked doors and (when another
+way exists) known traps; no diagonal step into or out of an intact door, while doorless and broken doorways allow
+diagonal steps as in NetHack. Every square walked is recorded. A walk that cannot go on says why ("a hostile jackal
+2 east is in the way", "the door is locked", "no known way there"). Revisions 1-2 used NetHack's travel command.
+
+**Unexplored exit** (revision 3): a known walkable square you have not stood on, next to a blank square you have
+never been next to. You always see the 8 squares around you, so a blank square next to one you stood on is rock or a
+hidden passage, not an exit.
+
 | Action | What it does | Offered when |
 |---|---|---|
-| `explore_auto` | walk to unexplored exits one after another | unexplored exits exist |
+| `explore_auto` | walk to unexplored exits one after another (up to 10); an exit a monster blocks is skipped for this action, one that can't be reached at all is left out for 150 moves; stops on the standard interrupts or when a new downstairs is seen | unexplored exits other than locked doors exist, no hostile adjacent that can move (a mold or floating eye next to you doesn't count: speed below 3) |
 | `explore_<n>` | walk to unexplored exit n (listed in NAVIGATION) | listed |
-| `goto_I<n>` | walk to item n and stop on it | item visible and reachable |
-| `goto_F<n>` | walk to feature n (fountain, altar, sink, throne) and stop on it | feature known and reachable |
-| `goto_downstairs` / `goto_upstairs` | walk to the known stairs and stop on them; on branch levels the second staircase is a separate action with the branch named (`goto_downstairs_2 (Gnomish Mines)`, `goto_upstairs_2 (Sokoban)`) | stairs known |
-| `descend` | `goto_downstairs`, then go down | stairs known, HP >= 60% |
-| `go_down` / `go_up` | take the stairs you stand on | standing on them |
-| `search_hidden` | walk to the best unsearched spot (dead end, else wall facing unexplored rock) and search 15 turns | downstairs not known and few exits left |
-| `search_here` | search 15 turns where you stand | no hostile adjacent, or standing on Elbereth (see 5.4) |
-| `kick_door` | walk to the nearest locked door and kick until open | locked door known, no shop sign at it ("Closed for inventory" engraving, shopkeeper seen behind it), HP >= 60%, no unlocking tool |
-| `unlock_door` | walk to the nearest locked door and apply the unlocking tool (key, lock pick, credit card) until it opens | locked door known, unlocking tool in pack |
-| `open_door`, `close_door` | the one adjacent door (or `_<dir>` when several) | door adjacent |
-| `move_<dir>` | one step | always (exact positioning: doorways, lining up a throw) |
+| `goto_I<n>` | walk to item n and stop on it | item listed with a known way to it, no monster standing on it |
+| `goto_F<n>` | walk to feature n (fountain, altar, sink, throne) and stop on it | feature listed, not standing on it |
+| `goto_downstairs` | walk to the known downstairs and stop on them | downstairs known with a known way there, not on them (NAVIGATION says when there is no known way yet) |
+| `goto_downstairs_2` | walk to this level's other downstairs (the description names the branch they lead to once known, e.g. the Gnomish Mines) | a second downstairs known |
+| `goto_upstairs` | walk to the upstairs and stop on them | Dlvl > 1, upstairs known, not on them |
+| `goto_upstairs_2` | walk to the other upstairs ("probably the Sokoban branch") | a second upstairs known |
+| `descend` | walk to the downstairs, then go down | downstairs known with a known way there, not on them, HP >= 60%, no hostile adjacent |
+| `go_down_stairs` / `go_up_stairs` | take the stairs you stand on (`go_up_stairs` says when they are the other upstairs, probably Sokoban) | standing on them (`go_up_stairs` not on Dlvl 1) |
+| `search_hidden` | walk to the nearest good spot for a hidden passage you can reach and search 15 turns there (the result says how many turns really passed). Revision 3 ranks corridor dead ends (at most one orthogonal neighbour you can walk on: a bend is not an end; counted 40 steps nearer), room walls facing unexplored rock, and corridors beside a large unexplored area (a side passage can start anywhere along a corridor); a spot searched 15 turns counts 20-25 steps farther, one searched 30 turns is left out. If monsters block the way to every spot, it searches where you stand | downstairs not known, no unexplored exits except locked doors, no hostile adjacent that can move |
+| `search_here` | search 15 turns where you stand (the result says how many turns really passed) | no hostile adjacent that can move, or standing on Elbereth |
+| `kick_door` | walk to a square orthogonally next to the nearest locked door and kick until it opens | a door is known to be locked ("This door is locked" from opening it or walking into it), no shop known on this level ("Closed for inventory" seen, or a shop entered), HP >= 60%, no hostile within 3 squares |
+| `open_door_<dir>` / `close_door_<dir>` | open or close the door in that direction; revision 3 tries a stuck door ("The door resists!") up to 6 times and says it is stuck, not locked; a locked door is remembered, so `kick_door` is offered | a closed / open (and empty) door orthogonally next to you |
+| `move_<dir>` | one step | the square is passable and holds no monster other than a pet (attacking is `fight_M`); no diagonal step into or out of an intact door (revisions 1-2: no diagonal step through any doorway); not into a boulder that would not move |
 
-Dropped: `run_<dir>` (covered by explore/goto), `travel_to_other_downstairs` (becomes `goto_downstairs_2` on branch
-levels), `search`, `search_10` (covered by `search_here`, `search_hidden`, `wait_for_monsters`).
+Dropped from v2: `run_<dir>`, `travel_to_downstairs`, `travel_to_other_downstairs`, `search`, `search_10`, `rest_20`,
+`wait`, `look_here`, and the bare item commands (`eat`, `throw`, ... followed by `key_<letter>`).
 
 ### 5.2 Fight
 
 | Action | What it does | Offered when |
 |---|---|---|
-| `fight_M<n>` | attack monster n until a stop condition (below) | M<n> not peaceful/tame, adjacent, no NEVER MELEE tag |
-| `approach_M<n>` | walk toward monster n; stop when adjacent | M<n> not peaceful/tame, not adjacent, reachable |
-| `throw_<x>_at_M<n>` | throw missile x (one entry per missile kind) at monster n | M<n> not peaceful/tame, in a straight line, within range (about 8 squares, less for heavy items), no pet, peaceful or boulder in between; for a gas spore only when it is 2+ squares away (applies to `fire_` and `zap_` too) |
-| `fire_at_M<n>` | fire quivered ammunition from the wielded launcher | launcher wielded, matching ammo quivered, same line conditions |
-| `zap_<x>_at_M<n>` | zap wand x at monster n | wand in pack, M<n> in line |
+| `fight_M<n>` | attack monster n until a stop condition (below), at most 12 blows | M<n> hostile, adjacent, no NEVER MELEE tag |
+| `approach_M<n>` | walk toward monster n (up to 12 steps); stops when next to it, when it is out of sight, when another monster is in the way (it never attacks by walking), or on the standard interrupts | M<n> hostile, 2-12 squares away, not an unseen monster, no NEVER MELEE tag |
+| `throw_<x>_at_M<n>` | throw missile x at monster n (one action per missile in the pack) | x is a dagger, knife, stiletto, athame, scalpel, spear, javelin, dart, shuriken or boomerang and not the wielded weapon; M<n> in line (below) |
+| `fire_at_M<n>` | fire the quivered ammunition | a bow, crossbow or sling wielded, something quivered, M<n> in line |
+| `zap_<x>_at_M<n>` | zap wand x at monster n (unidentified wands say "could be anything") | wand x in the pack, M<n> in line |
 
-**`fight_M<n>` stop conditions** (replace "HP drops" from 3.1): the monster dies or moves away; HP < 60% of max; HP
-< 2 x the most damage taken in one turn during this fight; another hostile becomes adjacent; a new status effect;
-a weapon or theft message ("corrodes", "rusts", "stuck to you", "stole", "seduces you"); any "You feel ..." message.
-The first blow is a plain move (peaceful check), later blows use `F` + direction.
+**In line** means a straight line (orthogonal or diagonal) within 8 squares with nothing in between: no wall,
+closed door, boulder or other monster (pets and peacefuls block it too). At most the 3 nearest hostiles in line
+are offered as ranged targets. A gas spore next to you is never a ranged target.
 
-Missiles: daggers, knives, spears, javelins, darts, shuriken, boomerangs, and (with a launcher only) arrows, bolts,
-sling stones. Never the wielded weapon, never the last melee weapon, never arrows or bolts by hand.
+**`fight_M<n>` stop conditions** (instead of the standard interrupts): the monster dies or is no longer there; you
+moved; HP < 60% of max; HP < 2 x the biggest damage taken from one blow's exchange in this fight; a new status
+effect; a message with "corrode", "rust", "stuck to you", "stole"/"steals", "seduces" or "You feel"; one more
+hostile next to you than when the fight started. The first blow is a plain move (peaceful check), later blows use
+`F` + direction.
 
-Unidentified wands: `zap_<x>_at_M<n>` is offered only at a hostile monster in line. A non-directional wand (no
-direction prompt appears) just takes effect. A wish prompt ("For what do you wish?") is answered by rule with a
-fixed wish: "blessed +2 gray dragon scale mail".
+A non-directional wand just takes effect when zapped. A wish prompt ("For what do you wish?") is answered by rule
+with "blessed +2 gray dragon scale mail".
 
 ### 5.3 Escape and emergency
 
 | Action | What it does | Offered when |
 |---|---|---|
-| `flee` | move away from the threat along the path that maximises distance, toward the upstairs (never the Sokoban branch stairs) if reachable without passing a hostile; **stops on the upstairs** (going up is `go_up`) | a hostile within 3 squares |
-| `engrave_elbereth` | `E`, `-` (fingers), answer "add to the current engraving?" with `n`, type `Elbereth`, Enter | not levitating, not on stairs/altar/fountain/water, at least one near hostile that respects Elbereth |
-| `pray` | pray; the harness answers the confirmation | see the rule below |
-| `quaff_healing` | drink the best known healing potion | known healing potion in pack |
-| `zap_digging_down` / `apply_pickaxe_down` | dig a hole and fall to the next level | digging tool or known wand of digging, not in a shop, not on stairs/altar |
-
-Digging with a pick-axe takes several turns; an interrupt ("You stop digging") ends the action, and
-`apply_pickaxe_down` offered again continues the same hole. A failure message (undiggable floor: Sokoban, some
-special levels) is reported and the action is not offered again on that level.
+| `flee` | step away from the hostiles within 6 squares, preferring steps toward the upstairs, never a step that brings a threat closer and never diagonally through a doorway; up to 10 steps; **stops on the upstairs** (going up is `go_up_stairs`), when no hostile is within 6, when cornered, when you are hit (revision 2), on a new status effect, or on a level change | a hostile within 3 squares |
+| `engrave_elbereth` | `E`, `-` (fingers), answer "add to the current engraving?" with `n`, write `Elbereth`; then looks at the square and reports whether the engraving reads exactly "Elbereth" (revision 3: while blind it says the engraving can't be read back, and the description warns that blind letters often come out wrong) | a hostile within 6 squares that respects Elbereth, not already standing on Elbereth, not levitating, not on stairs, an altar or a fountain |
+| `pray` | pray; the harness answers "Are you sure you want to pray?" with yes | the prayer rule below |
+| `quaff_healing` | drink the best known healing potion | known healing potion in the pack, HP not full |
 
 **Prayer rule** (NetHack 3.6). Prayer fixes *major trouble* when the prayer timeout is at most 200 and Luck is not
 negative; the timeout starts at 300, drops by 1 per turn, and a successful prayer resets it to about 350 (sometimes
 much more). Praying without trouble, or too early, angers the god or wastes the timeout. So `pray` is offered only
-when there is major trouble - HP <= 5 or HP <= 1/7 of max, Weak or worse from hunger, food poisoning, illness,
-stoning, sliming, strangling, lycanthropy - **and** either (a) it would be the first prayer and the turn is > 300,
-or (b) the last prayer was > 1000 turns ago, or (c) death is otherwise certain (stoning, sliming, strangling, or
-HP <= 1/7 with a hostile adjacent and no other escape). (The timeout allows a first prayer from about turn 100-150;
-300 is kept as a margin because (c) covers real emergencies earlier.) After a Luck-losing event (killing a peaceful
--5, murdering an always-peaceful @ -2, breaking a mirror -2) the view warns "Luck may be bad" and only (c) is
-offered; the warning expires after 600 turns per point lost (Luck recovers by 1 every 600 turns without a
-luckstone).
+when there is major trouble - HP <= 5 or HP <= 1/7 of max, Weak or worse from hunger, lycanthropy, stoning,
+sliming, strangling, food poisoning or illness - **and** either (a) it would be the first prayer and the turn is
+> 300, or (b) the last prayer was > 1000 turns ago, or (c) death is otherwise certain: stoning, sliming,
+strangling, food poisoning, illness, Fainting, or HP <= 1/7 with a hostile adjacent while you are not on the
+upstairs and have no known healing potion. (The timeout allows a first prayer from about turn 100-150; 300 is kept
+as a margin because (c) covers real emergencies earlier.) After a Luck-losing event the view warns "Luck may be
+bad" and only (c) is offered: for 3000 turns after "You murderer!", "You hear the shrieks..." or "You feel guilty",
+and for 1200 turns after a "bad luck" message. A prayer cancelled at the confirmation does not count as a prayer.
+
+**Starving (revision 2).** When you are Weak or worse and `pray` is offered, only `pray` and eating actions are
+offered.
 
 **Elbereth** (3.6): scares most monsters while you stand on it; ignored by @ (humans and elves), minotaurs,
 shopkeepers, guards and priests; erased when you melee, fire or throw while standing on it; can be engraved blind.
-The action text says "attacking from here erases it".
+The action text says "attacking from it erases it".
 
-### 5.4 Recover and wait
+### 5.4 Recover
 
 | Action | What it does | Offered when |
 |---|---|---|
-| `rest_full` | search in place until HP is full, at most 300 turns | HP not full, and no hostile within 6 squares that can move toward you (a floating eye or a mold far away does not count) - **or** you stand on Elbereth and every hostile in view respects it |
+| `rest_full` | search in place in batches of 20 turns until HP is full, at most 300 turns; stops when you are hurt or on the standard interrupts | HP not full, no hostile adjacent and no hostile within 6 squares with speed >= 3 (a floating eye or a mold does not count) - **or** you stand on Elbereth and every hostile in view respects it |
 
-**Resting on Elbereth.** When the view shows "ENGRAVING HERE: Elbereth" and every hostile in view respects it,
-`rest_full` and `search_here` are offered even with hostiles in view or adjacent (searching does not erase the
-engraving). They stop when HP drops, when the engraving changes (the harness re-reads it with `:`, no game time,
-after every 5-turn search batch), or when a hostile that ignores Elbereth comes into view.
+**Resting on Elbereth.** On Elbereth, `rest_full` and `search_here` are offered even with hostiles near or
+adjacent (searching does not erase the engraving). `rest_full` then searches in 5-turn batches, looks at the
+square after each batch (`:`, no game time), and stops when you are hurt, when the engraving no longer reads
+Elbereth, when a hostile that ignores Elbereth is within 8 squares, or when you get hungrier.
 
 ### 5.5 Items
 
-Item actions name the item: `eat_e (food ration)`, `wear_g (banded mail)`. Only sensible pairs are offered:
+Item actions carry the inventory letter, and the description names the item: `eat_e` ("eat e - a food ration"),
+`wear_g` ("wear g - a +0 banded mail"). Only sensible pairs are offered:
 
-| Action | Items offered |
+| Action | Offered when |
 |---|---|
-| `eat_<x>` | see the corpse rules below; **no eating at all when Satiated** (choking) |
-| `pick_up_<x>` / `pick_up_all` | items on this square |
-| `drop_<x>` | non-worn, non-wielded items |
-| `wield_<x>` | weapons and digging tools not wielded |
-| `wear_<x>` / `take_off_<x>` | armor whose slot is free / worn armor |
-| `put_on_<x>` / `remove_<x>` | rings and amulets |
-| `quaff_<x>` | potions; **unidentified ones not offered while a hostile is within 6 squares** |
-| `read_<x>` | scrolls and spellbooks; same restriction for unidentified ones |
-| `apply_<x>` | tools (horn, whistle, mirror, ...); digging and unlocking are separate actions |
-| `engrave_test_<x>` | engrave-identify an unidentified wand: if the square has no engraving, first write `x` in the dust with fingers (wands of cancellation, teleportation and make invisible only show a result by changing an existing engraving); then `E`, the wand, and answer the prompts that actually appear, in whatever order: "add to the current engraving?" with `n` only when asked (fire, lightning and digging say "you will overwrite it" instead; a vanished engraving asks nothing), an enlightenment menu is dismissed, then write `Elbereth` (a free burned, permanent Elbereth from fire or lightning). The result text names the wand when the message identifies it. Tag: "lightning blinds you". Not when a hostile is adjacent, not levitating, not on stairs/altar/fountain. A non-directional wand fires when engraved with (create monster; wishing uses the wish rule) |
-| `dip_for_excalibur` | dip the wielded long sword into the fountain you stand on (one dip per action; Excalibur about 1 dip in 6). Action text: "risk: water moccasins, a water nymph (steals), a water demon (dangerous), or the fountain dries up - only at high HP with no hostiles near" | lawful, XL >= 5, long sword wielded, no Excalibur yet, HP >= 80%, no hostile in view, not in Minetown (the Watch turns hostile if a fountain dries up) |
-| `loot` | box or chest on this square |
-| `pay` | in a shop with unpaid items |
-| `cast_<spell>` | known spells with enough power |
+| `eat_food` | Hungry or worse, not Satiated, and safe food in the pack: eats the most filling safe food (v2's action) |
+| `eat_<x>` | Hungry or worse: food items in the pack except tins and corpses (lichen and lizard corpses are allowed) |
+| `eat_corpse_here` | not Satiated, a corpse on this square that passes the corpse rules below |
+| `pick_up_all` | items on this square (all of them except statues and boulders; picking one item from a pile is not built yet) |
+| `loot` | a large box, chest or ice box on this square |
+| `pay` | you carry unpaid items |
+| `drop_<x>` | Burdened or worse, or standing on an altar (dropping there shows whether an item is cursed): items not worn, wielded or on a hand, not gold |
+| `wield_<x>` | weapons not wielded and not known to be cursed; digging tools |
+| `wear_<x>` / `take_off_<x>` | armor not known to be cursed whose slot (cloak, helmet, boots, gloves, shield, shirt, body armor) is free / worn armor not known to be cursed |
+| `put_on_<x>` / `remove_<x>` | rings (fewer than two worn) and amulets (none worn), not known to be cursed / worn ones; unidentified rings are marked |
+| `quaff_<x>` | potions; unidentified ones not while a hostile is within 6 squares |
+| `read_<x>` | scrolls and spellbooks; unidentified ones not while a hostile is within 6 squares |
+| `apply_<x>` | tools other than digging and unlocking tools |
+| `dip_for_excalibur` | dip the wielded long sword into the fountain you stand on, one dip per action; the description gives the odds (about 1 in 6) and the risks (water moccasins, a water nymph, a water demon, the fountain drying up). Offered when lawful, XL >= 5, a long sword (not yet Excalibur) wielded, HP >= 80%, no hostile in view, not in the Gnomish Mines (so never in Minetown, where the Watch turns hostile if a fountain dries up), and (revision 3) prayer available as a fallback: not prayed for 1000 turns (or never, after turn 300) and no bad-Luck message |
 
-`eat_food` stays as the shortcut "eat the best safe food in the pack".
-
-**Corpse rules.** Offered only when Not Satiated and the corpse is fresh (seen dying < 50 turns ago), or a lichen or
-lizard corpse. Never offered: unknown age; zombie and mummy corpses (created old); cockatrice, chickatrice, Medusa,
-green slime; cannibalism (corpses of your own race: human for humans, dwarf for dwarves; plus all were-creatures
-and human @ monsters; elf corpses are fine for a human and give sleep resistance);
-dogs and cats (aggravate monster); chameleon (polymorph); bats (stun); violet fungus (hallucination). Acidic corpses
-are allowed. Poisonous corpses (kobolds, soldier ants, ...) are offered only with poison resistance or HP >= 80%
-and are tagged "poisonous: may lose Str".
+**Corpse rules** (`eat_corpse_here`). Never: cockatrice, chickatrice, Medusa, green slime, chameleon (polymorphs
+you), bats (stun), violet fungus (hallucination), dogs and cats (aggravate monster), zombies and mummies (created
+old), were-creatures (lycanthropy), your own race (cannibalism: human for humans, dwarf for dwarves, elf for elves;
+elf corpses are fine for a human). Lichen and lizard corpses are always fine. Otherwise the corpse must have been
+seen dying: unknown age or older than 50 turns is refused; 30-50 turns ("aging", you may pass out) is refused with
+a hostile within 6 squares; a poisonous corpse is refused below 80% HP. Acidic corpses are allowed.
 
 ### 5.6 Done by the harness without a decision
 
-- `#enhance` whenever "You feel more confident in your weapon skills" appears (advances every skill that can be).
-- `--More--` and routine yes/no prompts as today.
+- `#enhance` after "You feel more confident in your ... skills": advances skills until none is left to advance.
+- `--More--`, "Really attack?" (no), "Are you sure you want to pray?" (yes), the wish prompt, and the prompts
+  inside each action (item letters, directions, "There is ... here; eat it?", "Drink from the fountain?", ring
+  hand).
+- The "Closed for inventory" sign marks the level as a shop level for `kick_door`.
 
 ### 5.7 Fallback
 
-`key_<x>`, `dir_<dir>`, `confirm_enter`, `escape_cancel` are offered only when the game shows a question or menu that
-the harness does not answer by rule (e.g. a shopkeeper's offer). Answered by rule: "Really attack?" -> no; "Are you
-sure you want to pray?" -> yes; the Elbereth and wish prompts above; "There is <x> here; eat it?" as chosen by the
-action.
+When the game shows a question or menu that no action answers by rule (e.g. a shopkeeper's offer), the prompt shows
+the question and offers the v1 answers: `key_<x>`, `dir_<dir>`, `confirm_enter`, `escape_cancel`.
 
 ## 6. Safety rules
 
-Never offered: melee on any NEVER MELEE monster (section 4; the floating eye ban lifts while you are blind);
-attacking a peaceful or tame monster; throwing the wielded or last melee weapon; zapping an unidentified wand except
-at a hostile; quaffing/reading unidentified items with a hostile within 6 squares; eating anything in the corpse
-rules' never list, or when Satiated; resting with a hostile nearby (except on Elbereth, 5.4); `pray` outside the
-prayer rule; ranged attacks on a gas spore next to you. If the rules
-would leave no way to act, they give way.
+Never offered: melee on a NEVER MELEE monster (attacking is only `fight_M`, and `move_<dir>` never steps into a
+monster); attacking a peaceful (the first blow is a plain move); throwing the wielded weapon; a ranged attack on a
+gas spore next to you; quaffing or reading unidentified items with a hostile within 6 squares; eating when
+Satiated, eating tins, eating anything the corpse rules refuse; wearing, wielding or putting on items known to be
+cursed; resting with a mobile hostile within 6 squares (except on Elbereth); `pray` outside the prayer rule;
+`kick_door` on a known shop level, below 60% HP or with a hostile within 3 squares. If no action is left after an
+action was blocked for failing, `search_here` is offered.
 
 ## 7. Size of the list
 
-Estimated typical list: 12-25 actions (today median 24, max 55); the decisions inside it are almost all real choices.
-Item actions are the main growth risk and are limited to sensible pairs.
+Typical list in v3 games: about 12-25 actions (v2: median 24, max 55); the decisions inside it are almost all real
+choices. Item actions are the main growth risk and are limited to sensible pairs.
 
 ## 8. Compatibility and data
 
-- `--harness 3`, with the same revision tracking as v2 (`harness_rev`, `harness_rev_from`), so every old game
-  replays exactly.
-- v1/v2 training games can be partly converted when the dataset is rebuilt: `throw` + `key_b` + `dir_e` becomes
-  `throw_b_at_M<n>`; `eat` + `key_e` becomes `eat_e`; `fight_<dir>` becomes `fight_M<n>`; a run of steps that ends
-  on an item becomes `goto_I<n>`. Decisions that do not convert are kept out of the v3 dataset.
+- `--harness 3` on `agent.py` and `play_cli.py new`. Each v3 game saves `harness3_rev` (now 2), so it replays as
+  played; v3 also uses v2's bookkeeping at its latest revision. v1 and v2 games replay with identical prompts.
+- `build_dataset.py` replays v3 games with their saved `harness3_rev`, role, race and alignment.
+- Planned, not built: converting v1/v2 training games to v3 actions when the dataset is rebuilt (`throw` + `key_b`
+  + `dir_e` becomes `throw_b_at_M<n>`; `eat` + `key_e` becomes `eat_e`; `fight_<dir>` becomes `fight_M<n>`; a run of
+  steps that ends on an item becomes `goto_I<n>`). Decisions that do not convert would be kept out of the v3
+  dataset.
 
 ## 9. Test plan
 
 1. Unit checks for each new action on recorded game states (offer conditions, keys pressed, interrupts), including
-   farlook parsing, Elbereth prompts, non-directional wands, and the prayer rule against the logged prayers.
+   peaceful detection, Elbereth prompts, non-directional wands, and the prayer rule against the logged prayers.
 2. Scripted player on seeds 201-205: v3 must reach at least the v2 depths.
-3. Replay check: all v1 and v2 games still produce identical prompts.
+3. Replay check: all v1 and v2 games still produce identical prompts (done for revision 1).
 4. Qwen (untuned and tuned 1.0.0) on held-out seeds 201-210, v2 vs v3.
-5. Then Opus relay games on v3 to collect training data.
+5. Then Opus relay games on v3 (lawful human Valkyries) to collect training data.
 
 ## 10. Owner's decisions
 
@@ -331,18 +364,37 @@ pets beyond swapping places. These can come later if games reach them.
 | 4 | re-read Elbereth more often | after every 5-turn search batch |
 | 5 | `flee` wording | "the upstairs, never the Sokoban branch stairs" |
 
-## 13. Implementation status (revision 1)
+## 13. Implementation status
 
-`harness3.py`, used by `agent.py` and `play_cli.py` with `--harness 3`; each game saves `harness3_rev` so it replays
-as played. v1 and v2 games replay with identical prompts.
+`harness3.py`, revision 3 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
+behind its revision, so older games replay exactly as they were played.
 
-Built: the MONSTERS / ITEMS / FEATURES / ON THIS SQUARE / ENGRAVING sections, the prayer and Luck lines, the
-standard interrupts, `explore_auto`, `explore_<n>`, `goto_I/F`, `goto_downstairs(_2)`, `goto_upstairs(_2)`,
-`descend`, `search_hidden` (own dead-end detection), `search_here`, `kick_door`, `open_door_`/`close_door_`,
-`move_<dir>`, `fight_M`, `approach_M`, `throw_<x>_at_M`, `fire_at_M`, `zap_<x>_at_M`, `flee`, `engrave_elbereth`,
-`pray`, `quaff_healing`, `rest_full` (also on Elbereth), `eat_food`, `eat_<x>`, `eat_corpse_here` (corpse-age
-rules), `pick_up_all`, `loot`, `pay`, `drop_`, `wield_`, `wear_`, `take_off_`, `put_on_`, `remove_`, `quaff_`,
-`read_`, `apply_`, `dip_for_excalibur`, automatic #enhance and the wish answer.
+| Revision | Change |
+|---|---|
+| 1 | first build of this design |
+| 2 | `flee` stops when you are hit (revision 1 compared against NLE's live status array, which changes in place, so it never noticed); Weak or worse with a safe prayer offers only `pray` and eating |
+| 3 | fixes from the validation game `opus-g76` (`docs/harness-v3-validation.md`): own step-by-step walking (section 5.1) for every walk; the "unexplored exit" rule; `explore_auto` runs harness v3's code (revisions 1-2 sent it to harness v2's, by a pattern match); search spots ranked again and corridors beside unexplored rock added; locked and stuck doors; `descend` and the `goto_` stairs actions only with a known way; ITEMS IN VIEW lists statues, items a monster stands on and items with no known way yet (no `goto_` for those); boulders are never items or targets; smudged engravings are read whole; the tooled horn's "Improvise?" is answered yes; a detection map waiting for a key is closed; interrupted corpse eating goes on when nothing threatens; engraving while blind says it can't be checked; a slow monster next to you doesn't stop exploring; `dip_for_excalibur` only with prayer available; a Dlvl 2-4 note that one downstairs may lead to the Gnomish Mines |
 
-Deferred to a later revision: `engrave_test_<x>`, `zap_digging_down` / `apply_pickaxe_down`, `unlock_door`,
-`cast_<spell>`, `pick_up_<x>` for one item of a pile, the hand-written MULTI-ATTACK list beyond common monsters.
+### Differences from the reviewed design
+
+| Design said | Built | Why |
+|---|---|---|
+| peaceful status by farlook (`;`) keypresses, re-checked after changes | NLE's screen description of each square, read at every decision | the same text as farlook, without keypresses, and never stale |
+| action names repeat the monster (`fight_M1 (jackal)`); stale ids refused | `fight_M1`; the name is in the action's description | ids and actions come from the same view, so an id cannot go stale |
+| `go_down` / `go_up` | `go_down_stairs` / `go_up_stairs` | kept the v1/v2 names |
+| `open_door` / `close_door` when one door is adjacent | always `open_door_<dir>` / `close_door_<dir>`, orthogonal doors only | one form |
+| `move_<dir>` always offered | not into a monster other than a pet, not diagonally into or out of an intact door | attacking is `fight_M`; NetHack refuses those diagonal moves |
+| throw range "about 8, less for heavy items" | 8 squares for every missile; at most 3 targets offered | simpler; refine if heavy throws fall short |
+| `fire_at_M` needs matching ammunition quivered | any quivered item with a bow, crossbow or sling wielded | ammunition matching not checked yet |
+| `eat_<x>` for any food | only when Hungry; never tins; corpses in the pack only lichen and lizard; floor corpses through `eat_corpse_here` | corpse ages are only known for floor corpses |
+| `drop_<x>` for any non-worn item | only when Burdened or on an altar | keeps the list short |
+| prayer case (c): stoning, sliming, strangling, low HP with no escape | also food poisoning, illness and Fainting; "no escape" = not on the upstairs and no known healing potion | these are fatal without help too |
+| Luck: per-point values, 600 turns per point | 3000 turns after murder or "You feel guilty", 1200 after a "bad luck" message | the game does not report Luck; messages are what the harness sees |
+| `dip_for_excalibur` not in Minetown | not anywhere in the Gnomish Mines | Minetown is not identified separately |
+| `kick_door`: no shop sign at that door | no shop known anywhere on the level | the sign's door is not tracked |
+
+### Not built yet
+
+`engrave_test_<x>`, `zap_digging_down` / `apply_pickaxe_down`, `unlock_door`, `cast_<spell>`, `pick_up_<x>` (one
+item from a pile), converting v1/v2 games to v3 actions (section 8), and a MULTI-ATTACK list beyond common
+monsters.
