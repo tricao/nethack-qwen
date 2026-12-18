@@ -54,7 +54,8 @@ HARNESS3_REV = 8  # 2: flee stops when hit; Weak or worse with prayer safe offer
 #                      fight_ against weak monsters goes on down to 35% HP; a tin's "Eat it?" answered; loot takes
 #                      everything out; a dried fountain is forgotten; killed monsters leave RECENTLY SEEN; traps that
 #                      went off are remembered (walks avoid them, item lines say so); confusion and the like shown,
-#                      reading withheld while confused; why kick_door or dip_for_excalibur is withheld is said
+#                      reading withheld while confused; why kick_door or dip_for_excalibur is withheld is said;
+#                      a walk never steps onto a monster (no exploration target under one)
 
 M1_POIS, M1_ACID, M1_NOHANDS = 0x10000000, 0x8000000, 0x2000
 TOUCH_STONES = {"cockatrice", "chickatrice"}  # rev 7: walks keep a square away from these where they can
@@ -1981,6 +1982,11 @@ class H3:
                                     f"{m['name']} {A.offset_text(m['dx'], m['dy'])} is in the way)"), msgs
                 return "(no known way there)", msgs
             nx, ny = p[0]
+            gn = int(obs["glyphs"][ny, nx])
+            if self.rev >= 8 and ((nh.glyph_is_monster(gn) and not nh.glyph_is_pet(gn)) or nh.glyph_is_invisible(gn)):
+                m_ = next((m for m in self.scan_monsters(obs) if (m["x"], m["y"]) == (nx, ny)), None)
+                return (f"(stopped: a {m_['name'] if m_ else 'monster'} stands on the next square; walking would "
+                        "attack it)"), msgs
             game.press(next(k for dx, dy, k in A.DIRS.values() if (dx, dy) == (nx - x, ny - y)))
             steps += 1
             ok, m = self.settle()
@@ -2060,6 +2066,10 @@ class H3:
                 continue
             if (xx, yy) in visited or tracker.step - self.bad.get((depth, xx, yy), -10**9) < 150:
                 continue
+            g_here = int(glyphs[yy, xx])
+            if self.rev >= 8 and ((nh.glyph_is_monster(g_here) and not nh.glyph_is_pet(g_here))
+                                  or nh.glyph_is_invisible(g_here)):
+                continue  # rev 8: never a target under a monster (walking onto it attacks it)
             boulder = c is None and self.is_boulder(obs, xx, yy)
             if (depth, xx, yy) in self.blocked or (boulder and self.rev < 7):
                 continue
