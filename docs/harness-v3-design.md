@@ -1,6 +1,6 @@
 # Harness v3: action design
 
-Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 6, behind
+Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 7, behind
 `--harness 3` on `agent.py` and `play_cli.py`. Sections 3-9 describe the harness as built; section 12 lists the
 changes made during review, and section 13 how the build differs from the reviewed design and what is not built yet.
 
@@ -366,7 +366,7 @@ pets beyond swapping places. These can come later if games reach them.
 
 ## 13. Implementation status
 
-`harness3.py`, revision 6 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
+`harness3.py`, revision 7 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
 behind its revision, so older games replay exactly as they were played.
 
 | Revision | Change |
@@ -377,6 +377,7 @@ behind its revision, so older games replay exactly as they were played.
 | 4 | from `opus-g77`'s first leg: a walk checks the standard interrupts on the step that arrives too (revision 3 skipped them, so `explore_auto` over targets one step apart never stopped: a fox bit the player from 16 to 3 HP); walks no longer stop for items passed or for the pet's messages (items are listed afterwards); `explore_auto` says when its 10-stretch limit ended it; `pray` offered inside the prayer timeout (certain death otherwise) says it will probably fail |
 | 5 | from `opus-g78`: stairs a walk passes are recorded where they are, not where the walk ended (it had put a Dlvl 4 downstairs, and a phantom "Sokoban" upstairs, on corridor squares); the pick-up menu is read at the column where NetHack draws it over the map (pick_up_all had silently picked nothing from small piles); a kill at range dates its corpse even with the missile lying on top; `search_here` searches in 5-turn steps and stops on the standard interrupts; `fight_M` follows a monster that steps aside (bees, ants); exploring prefers exits reachable without passing a monster; a floating eye that drops out of sight in the dark is remembered for 100 moves and never walked into; `pay` answers "Pay?"; `engrave_elbereth` is also offered with no monster near; locked doors on a shop level are not offered as exits; an item shown inside solid rock is not walked into |
 | 6 | from `opus-g79`: tins are offered as food when Hungry (a tin of cockatrice meat is refused); a killed floating eye is forgotten; the #enhance menu is read at its column (no skill had ever been advanced); menus offer next/previous page and the ':' entry (look inside a bag); "Call a ... potion", item questions left over after an action, and "trouble lifting... Continue?" (yes when picking up, no when walking) are answered; on an intact Elbereth, `rest_full` and `search_here` stop for any new monster in view, damage or a smudge, but not for scared monsters next to you; a known wand of digging can be zapped down or at an adjacent wall; unworn armor and spare non-missile weapons can be dropped; unknown potions are offered in mortal danger (HP below 1/3, stoning, sliming); `pray` inside the timeout no longer hides the other choices; actions that take no game turn for a fast character (engraving) are no longer hidden as "did nothing" |
+| 7 | from `opus-g80`: attacks and other actions naming per-move ids (M1, I1, F1) are never hidden as "did nothing" (a fast character's attack can take no game turn, and the hidden `fight_M1` then blocked attacks on the next monster); `approach_` is offered only when a free way exists; answered questions left on the screen are recognised from NetHack's own prompt flags, and unknown text questions ("Call a scroll ...") are closed; when engulfed, the engulfer is listed and only fighting and emergency actions are offered; in a polymorphed form, wield/wear/ring actions are not offered (nor apply and engrave without hands) and the form's HP is not a prayer trouble; Elbereth is not offered on door squares; boulders with unexplored space beyond, and item piles whose floor was never seen (stairs can hide under them; not on shop levels), are exploration targets; looking on arrival at a square whose floor is unknown finds stairs under items or picked-up gold; a boulder that would not move is listed and not offered as a step again; search spots are ranked by the blank map behind them, and spots with explored map behind them are dropped; walks keep a square away from cockatrices where they can, and remember molds, lichens and cockatrices out of view; hostiles seen in the last 20 moves but out of view are listed; a kill on a square that already held a corpse of its kind leaves that corpse's age unknown; kicking locked doors is refused only in Minetown and at shop doors marked "Closed for inventory"; rocks can be dropped |
 
 ### Differences from the reviewed design
 

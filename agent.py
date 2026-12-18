@@ -581,6 +581,15 @@ def nearby_things(obs, radius=7):
     return [f"  {d} ({o})" for _, d, o in out[:6]]
 
 
+def question_live(obs):
+    """NetHack's own flags: is a yes/no (or item) question or a text question waiting for an answer right now?
+    None when the observation doesn't carry them."""
+    misc = obs.get("misc") if hasattr(obs, "get") else None
+    if misc is None:
+        return None
+    return bool(int(misc[0]) or int(misc[1]))
+
+
 def parse_prompt(screen, inv_letters=""):
     """Return (mode, allowed_action_names or None) for whatever the game is asking."""
     lines = screen.splitlines() if screen else [""]
@@ -1114,7 +1123,12 @@ class Game:
         # role: a NetHack role such as "val" (Valkyrie); race and align (e.g. "hum", "law") fix those too, else they
         # stay random. No role keeps the old behaviour, where the seed picks the whole character.
         character = "-".join(p for p in (role, race, align) if p) if role else "@"
-        self.env = gym.make("NetHackScore-v0", actions=nh.ACTIONS, character=character, max_episode_steps=100_000)
+        # "misc" adds NetHack's own flags for a live yes/no or text question (harness v3 rev 7 uses them to tell a
+        # live question from one left on the screen after it was answered); the game itself is unchanged.
+        keys = ("glyphs", "chars", "colors", "specials", "blstats", "message", "inv_glyphs", "inv_letters",
+                "inv_oclasses", "inv_strs", "screen_descriptions", "tty_chars", "tty_colors", "tty_cursor", "misc")
+        self.env = gym.make("NetHackScore-v0", actions=nh.ACTIONS, character=character, max_episode_steps=100_000,
+                            observation_keys=keys)
         # gym.make keeps max_episode_steps for its own TimeLimit wrapper, so NLE kept its default of 5000
         # keypresses and force-quit long games. Lift NLE's own limit: only death (or the player) ends a game.
         self.env.unwrapped._max_episode_steps = 10**9
@@ -1231,6 +1245,9 @@ class Session:
             allowed = [a for a in ALL_ACTIONS if not a.startswith(("dir_", "explore_", "travel_")) and a not in MACROS]
         else:
             mode, allowed = parse_prompt(screen, "".join(chr(c) for c in obs["inv_letters"] if c))
+            if self.h3 and self.h3.rev >= 7:
+                mode, allowed = self._rev7_prompt(mode, allowed)
+                screen, obs = self.screen, self._obs
             if allowed is None and self.h3:
                 allowed, h3_parts = self.h3.view(obs)
                 obs = self._obs = game.obs  # looking at this square (no game time) may have changed the screen
@@ -1322,6 +1339,27 @@ class Session:
                 return True
         return False
 
+    def _rev7_prompt(self, mode, allowed):
+        """Harness v3 rev 7: a question already answered stays on the top line until the next message; NetHack's own
+        flags say whether it is still waiting. A text question the harness doesn't know ("Call a scroll ...:") is
+        closed with Escape."""
+        game = self.game
+        live = question_live(game.obs)
+        if live is None:
+            return mode, allowed
+        if mode == "question" and not live:
+            return "normal", None
+        if mode == "normal" and int(game.obs["misc"][1]):
+            game.press("\x1b")
+            self.history.append({"action": "(auto) close a text question", "message": "(closed with Escape)"})
+            self.screen = screen_text(game.obs)
+            self._obs = game.obs
+            m2, a2 = parse_prompt(self.screen, "".join(chr(c) for c in game.obs["inv_letters"] if c))
+            if m2 == "question" and not question_live(game.obs):
+                return "normal", None
+            return m2, a2
+        return mode, allowed
+
     def _settle(self):
         """Dismiss --More-- during a bigger action. Returns (can go on, messages seen)."""
         game, msgs, guard = self.game, [], 0
@@ -1337,6 +1375,8 @@ class Session:
         if msg and msg not in msgs:
             msgs.append(msg)
         mode, _ = parse_prompt(screen, "".join(chr(c) for c in game.obs["inv_letters"] if c))
+        if mode == "question" and self.h3 and self.h3.rev >= 7 and question_live(game.obs) is False:
+            mode = "normal"  # rev 7: an answered question left on the screen
         return mode == "normal", msgs
 
     def _walk_to(self, obs, tx, ty, depth):
@@ -1697,8 +1737,16 @@ class Session:
         if (action in MACROS or (self.h3 and self.h3.handles(action))) and after == before \
                 and int(game.obs["blstats"][20]) == turn_before \
                 and not (self.h3 and self.h3.rev >= 6 and not re.match(
-                    r"(explore|goto|descend|approach|flee|kick_door|search_hidden|fight|open_door)", action)):
+                    r"(explore|goto|descend|approach|flee|kick_door|search_hidden|fight|open_door)", action)) \
+                and not (self.h3 and self.h3.rev >= 7 and re.search(r"^(fight|approach)|_[MIF]\d", action)):
+            # (rev 7: M1, I1 and F1 name different things each move, and an attack by a fast character may take no
+            # game turn: neither means the action "did nothing")
             tracker.failed[action] = tracker.step  # did nothing (e.g. a mold blocks the only path): don't offer it again yet
+        if (self.h3 and self.h3.rev >= 7 and action.startswith("move_") and after == before
+                and re.search(r"in vain|won't roll|Perhaps that's why|You try to move the boulder", msg)):
+            d = action.split("_", 1)[1]
+            if d in DIRS:  # rev 7: a boulder that would not move is not offered as a step again
+                self.h3.blocked.add((before[2], before[0] + DIRS[d][0], before[1] + DIRS[d][1]))
         if action.startswith(("move_", "run_", "explore_", "travel_")) and after == before and mode == "normal":
             if not re.search(r"\b(hit|miss|bite|kill|attack|swap|destroy)", msg.lower()):
                 d = action.split("_", 1)[1] if action.startswith(("move_", "run_")) else None

@@ -5,8 +5,10 @@ EXPERT_GUIDE = """
 EXPERT GUIDE (standard advice from strong human players):
 
 Pace and depth
-- Don't dive: a rough safe pace is Dlvl <= XP level (the game enforces XP level + 2 as a hard maximum).
-- Fight in corridors and doorways so only one monster reaches you. Never fight a group in an open room.
+- Don't dive: a rough safe pace is Dlvl <= XP level. Nothing stops you going deeper, but past about XP level + 2
+  the monsters quickly outclass you.
+- Fight in corridors and doorways so only one monster reaches you, and only where nothing can come from behind
+  (a doorway with open floor on both sides gets you surrounded). Never fight a group in an open room.
 - Always know your escape route (usually the upstairs). Going up a level is the most reliable escape there is.
 - Retreat at 1/2 HP, not at 1/7. Most deaths come from staying in a fight one turn too long.
 
