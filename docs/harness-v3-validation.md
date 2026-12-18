@@ -184,3 +184,19 @@ Problems found, most serious first (per-leg notes: scratchpad `g81_issues.md`):
 | 10 | Information: confusion not in the STATUS line (read still offered); why `dip_for_excalibur` is withheld (prayer timeout) not said; automatic #enhance not announced | 348, 409, 452-455 |
 | 11 | Shape-changers (chameleon) listed as separate monsters, corpse "age unknown" | 449-450 |
 | 12 | Missing actions: open a locked box (#force / kick), pick up one item from a pile | 89, 479 |
+
+## Revision 8, local model games (no Opus game)
+
+The Opus relay game `opus-g82` was not played. Revision 8 was checked with two games by the local `qwen3:4b-instruct`
+on seed 82 (lawful human Valkyrie), with the log replayed to see which view lines appeared.
+
+- Game 1 (97 moves, died on Dlvl 3): `explore_1` walked onto a gas spore, attacked it and was killed by the
+  explosion. A square under a monster could be an exploration target, and a walk always steps onto its goal (since
+  revision 3). Fixed in revision 8: no target under a monster, and a walk stops before stepping onto one.
+- Game 2 (300 moves, alive on Dlvl 5, turn 889, score 807; replays identically): the new lines appeared where they
+  should: CONDITION (blind, 8 views), USES ITEMS on dwarves and gnomes (51), the unseen-shooter warning after
+  crossbow bolts from out of sight (6), RECENTLY SEEN (72), a trap remembered under rocks from a falling-rock trap,
+  corridor dead ends named when no exits were left, boulders and never-stepped-on item piles as exploration targets.
+  No question was left on screen or offered twice.
+- Not exercised: `loot`, NOT OFFERED NOW, the Elbereth retry and stairs rule, the heavy-pack squeeze rule, engulfing
+  and polymorph (revision 7).
