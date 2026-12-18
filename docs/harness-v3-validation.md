@@ -200,3 +200,50 @@ on seed 82 (lawful human Valkyrie), with the log replayed to see which view line
   No question was left on screen or offered twice.
 - Not exercised: `loot`, NOT OFFERED NOW, the Elbereth retry and stairs rule, the heavy-pack squeeze rule, engulfing
   and polymorph (revision 7).
+
+## opus-g82 (revision 8)
+
+A lawful human Valkyrie on seed 82, played in 36 legs of 80 moves. Legs 1-4 were started by hand, legs 5-36 by
+`runs/relay_loop.sh`; each leg's report is in `runs/opus-g82-leg<N>-report.txt` (git-ignored). The best game of the
+project: 2,805 moves, 12,885 turns, deepest Dlvl 26, score 34,626, Excalibur from a fountain. It died on arriving at
+the Castle (Dlvl 26) at 63% HP next to a minotaur; the wand of digging, offered as an escape, only dug a pit there.
+About 800 moves (legs 25-34) went on pacing next to the sleeping Medusa, waiting for prayer to be safe again.
+
+Problems found, and what revision 9 does about them:
+
+| Problem (legs) | Revision 9 |
+|---|---|
+| Medusa approachable, attackable and zappable, with no warning (24-35) | not offered while you can see; tagged |
+| No sign that a monster is asleep (28-36) | "has not moved for N moves (asleep or waiting?)" |
+| Yellow light tagged "melee is fine" (3, 17, 23) | fixed; spheres tagged as exploding |
+| Zombies tagged USES ITEMS (1, 2, 5); baby purple worm "swallows" (21) | fixed |
+| Hallucinated names carried real tags (7) | tags dropped, warning shown |
+| Monster list capped at 8 by distance; on-map monsters shown as out of view (22, 25-28) | 12, dangerous kept; fixed |
+| Same monster in and out of view or telepathy stopped actions again and again (6, 7, 19-24, 3) | not new for 30 moves; ignored beyond 15 squares |
+| Psychic waves and "not affected" messages stopped rest and fights (11, 28) | ignored unless HP drops |
+| `fight_` stopped at every swing on messages, not at exactly 60% (4, 6, 7, 11) | fixed; weak monsters up to level 5 |
+| No melee on a cockatrice with a weapon; no lizard while turning to stone (8, 9) | both offered |
+| Prayer withheld at 850 turns while Weak (35) | offered after 700 turns in major trouble |
+| `zap_L_down` offered as an escape on the Castle (24, 36); no reason on stairs (24) | withheld with reasons |
+| Empty wand still offered; wrested charge asked for a direction (11, 17, 23) | marked empty, droppable; aimed |
+| Exits hidden by a monster in view (1, 3, 5, 10, 12) | falls back to all exits |
+| Targets offered with no way there (13, 16, 17, 18) | need a path |
+| Targets inside a shop; `search_hidden` blocked by them (3, 4) | shops left out |
+| Diagonal moves into intact doorways (16, 17) | learned from the refusal |
+| Pits not shown; walks failed in them; `explore_auto` missing after (2, 6, 11, 19, 24) | shown; walks withheld; re-offered after moving |
+| Second upstairs took the main label (4) | fixed |
+| "found a downstairs" for known stairs (1, 5, 22) | fixed |
+| No way to wait one turn; no reason for withheld `search_here` (24, 31, 34, 36) | `wait_turn`; reason shown |
+| `rest_full` withheld next to a sleeping monster (28) | monsters that stay put don't count |
+| Elbereth misspelled often (11, 15, 19, 20) | up to two automatic retries |
+| Corpses of kills made while blind or hallucinating had no age (7, 15, 23) | aged |
+| Cut-off and repeated messages (4, 10, 29, 31, 34) | wrapped messages read whole, not repeated |
+| HP lost not shown; mind flayer unseen (29, 30, 35) | shown |
+| Altar lost under dropped items; fountain listed after vanishing (7, 14) | remembered; forgotten |
+| `loot` on a locked box (1); no way to take only the food from a pile (11) | withheld; `pick_up_food` |
+| Rings of hunger couldn't be dropped (19, 25) | harmful rings and amulets droppable |
+
+Not fixed: exploration that moves one square at a time in corridors and dark rooms, the Rogue level's forgotten
+squares, mimics sensed while blind, the identify menu's second page, reading teleportation on the Castle, food counted
+by item kind, and a dollar sign in a note being refused by Claude Code's command check (the leg template now says to
+avoid it).

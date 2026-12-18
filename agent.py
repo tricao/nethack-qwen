@@ -1208,6 +1208,16 @@ class Session:
 
     more_fix = True  # also spot a --More-- that wrapped onto the next line (replays of older moves turn this off)
 
+    def _top_message(self, screen):
+        """The message on the top line; harness 3 rev 9: a long one that wrapped onto the next line(s) is read whole."""
+        lines = screen.splitlines()
+        if not (self.h3 and self.h3.rev >= 9) or not lines or len(lines[0].rstrip()) < 70:
+            return lines[0].strip() if lines else ""
+        for i in range(1, min(3, len(lines))):
+            if "--More--" in lines[i]:
+                return " ".join(l.strip() for l in lines[:i + 1])
+        return lines[0].strip()
+
     def _has_more(self, screen):
         if "--More--" in screen:
             return True
@@ -1219,7 +1229,10 @@ class Session:
         screen = screen_text(game.obs)
         guard = 0
         while self._has_more(screen) and not game.done and guard < 20:
-            self.history.append({"action": "(auto) dismiss --More--", "message": screen.splitlines()[0].strip()})
+            text = self._top_message(screen)
+            last = self.history[-1]["message"] if self.history else ""
+            if not (self.h3 and self.h3.rev >= 9 and text.replace("--More--", "").strip() in (last or "")):
+                self.history.append({"action": "(auto) dismiss --More--", "message": text})
             game.press("\r")
             screen = screen_text(game.obs)
             guard += 1
@@ -1365,7 +1378,7 @@ class Session:
         game, msgs, guard = self.game, [], 0
         screen = screen_text(game.obs)
         while self._has_more(screen) and not game.done and guard < 20:
-            msgs.append(screen.splitlines()[0].strip())
+            msgs.append(self._top_message(screen))
             game.press("\r")
             screen = screen_text(game.obs)
             guard += 1
