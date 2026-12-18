@@ -155,3 +155,32 @@ Problems found, most serious first (per-leg notes: scratchpad `g80_issues.md`, c
 | 12 | Missing actions: walk to a map square, zap at yourself, #force, single-item pick-up, drop rocks, sell | various |
 | 13 | Smaller: bag of tricks leaves a stray prompt; dried-up fountain still listed; FOOD counts stacks and gives no fainting warning; eat_food picks old eggs; monsters reported fleeing but not listed | various |
 | 14 | `expert_guide.py` still says the game enforces XP level + 2 as a depth limit (out of date since the no-limit decision) | rules text |
+
+## opus-g81 (revision 7)
+
+Lawful human Valkyrie, seed 81, 8 relay legs. Died on Dlvl 12 (deepest 13) at turn 4,530 (move 615), score 2,857:
+a Grey-elf threw a potion of paralysis and killed the frozen Valkyrie with a broadsword while it stood on the
+downstairs. Earlier it escaped two crowds by zapping a wand of digging down twice, arriving on Dlvl 12 at 1 HP.
+Dlvl 11 was the Big Room. Prayer worked twice (Weak hunger at T2648 and T3820).
+
+Revision 7's fixes, where they came into play: no attack was hidden after a fight (the opus-g80 bug); no answered
+question was offered again; no "Call a ..." prompt was left open; corpses were dated without a known "fresh but
+rotten" case except one shrieker (move 172, not yet explained). No engulfing or polymorph happened, so those fixes
+are still untested in play. The level 2 downstairs was found by `search_hidden` at a room wall facing blank map.
+
+Problems found, most serious first (per-leg notes: scratchpad `g81_issues.md`):
+
+| # | Problem | Moves |
+|---|---|---|
+| 1 | Search ranking: 1-square corridor stubs with known rock all round (real dead ends) rank below room walls; NAVIGATION says only "no unexplored exits" instead of naming them | 55-69 |
+| 2 | Walks retry a diagonal squeeze when carrying too much ("You are carrying too much to get through") 3-4 times; explore_N/explore_auto move only 1-3 squares per action in corridor mazes and dark rooms | 116-124, 456, 482, 584-598 |
+| 3 | `engrave_elbereth` offered on stairs learned from messages (under_me unknown there); offered while an unseen archer shoots; misspelled engravings need a manual retry | 514-551, 606-608 |
+| 4 | No warning for ranged attackers: an unseen archer gave no direction; elves throwing potions (the death) not tagged | 553-555, 615 |
+| 5 | Danger tags missing for brown pudding (iron splits it, bite rots armor) | 389-392 |
+| 6 | `fight_M` stops every swing below 60% HP even against harmless monsters (rock mole) | 243-253 |
+| 7 | Prompts left to the player: a tin's "Eat it?"; looting a chest takes 6 key moves; tin opening interrupted ("You stop opening the tin") | 305, 318, 489, 492-497 |
+| 8 | Stale or misleading text: dried-up fountain still listed (and dip offered); killed monsters stay in RECENTLY SEEN; "found a downstairs" on known stairs; old "You see here" lines; "kick_door can open it" when kick_door is withheld; rest stops on flavour messages ("unnaturally quiet") | 71, 98, 241-251, 384-400, 482, 581-583 |
+| 9 | Items: traps under item piles not shown; thrown missiles under or behind a monster not listed; autopickup picks a different item on a goto; `pick_up_all` takes heavy corpses | 40, 131-133, 269, 378, 149-160 |
+| 10 | Information: confusion not in the STATUS line (read still offered); why `dip_for_excalibur` is withheld (prayer timeout) not said; automatic #enhance not announced | 348, 409, 452-455 |
+| 11 | Shape-changers (chameleon) listed as separate monsters, corpse "age unknown" | 449-450 |
+| 12 | Missing actions: open a locked box (#force / kick), pick up one item from a pile | 89, 479 |
