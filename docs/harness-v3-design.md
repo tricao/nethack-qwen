@@ -1,6 +1,6 @@
 # Harness v3: action design
 
-Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 12, behind
+Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 13, behind
 `--harness 3` on `agent.py` and `play_cli.py`. Sections 3-9 describe the harness as built; section 12 lists the
 changes made during review, and section 13 how the build differs from the reviewed design and what is not built yet.
 
@@ -366,7 +366,7 @@ pets beyond swapping places. These can come later if games reach them.
 
 ## 13. Implementation status
 
-`harness3.py`, revision 12 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
+`harness3.py`, revision 13 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
 behind its revision, so older games replay exactly as they were played.
 
 | Revision | Change |
@@ -383,6 +383,7 @@ behind its revision, so older games replay exactly as they were played.
 | 10 | from `opus-g83` (Dlvl 23, score 21,709): resting or searching on Elbereth no longer stops for monsters that come back into view; melee is not offered where any warning says never melee (yellow and black lights while you can see, ochre and spotted jellies, gelatinous cubes below XL 12; blue jelly still allowed when cold resistant); Elbereth is retried automatically only with nothing next to you; being held is shown, with a drowning warning next to water; while blind, unknown scrolls and spellbooks are not offered, messages are not taken for items ("You feel here" items are), the engraving is shown as unknown, and the blank map is not read as "hidden passages"; "has not moved" only for a lone monster of its kind that is not next to you; `explore_N` follows a corridor or dark area on (up to 12 more short hops) and `explore_auto` counts short hops less; traps are never exploration targets; `unlock_box` and `unlock_door_<dir>` with a key, lock pick or credit card; `flee` is not offered against monsters that can't move; unseen-monster marks nothing attacked from for 5 moves are ignored; your intrinsic speed and slowed monsters are shown; an engulfer is shown as all around you; the Excalibur dip ignores far monsters that stay put and says it waits for a certain prayer; a door that resists closing is explained |
 | 11 | the rest of `opus-g83`'s list: walking only picks up gold (NetHack's `pickup_types:$`; potions, scrolls and wands are no longer taken unasked); squares you have stood on count as floor when the map forgets them (the Rogue level, amnesia), so routes to known stairs survive; a slow monster that moves next to you stops a rest or search; `kick_door` is offered for any known locked door you can stand next to; a second kill of the same kind on a corpse pile dates the corpse on top (the newest, which is eaten first); corpse eating is withheld with a mobile hostile next to you unless Weak, and warns of NetHack's 1-in-7 rotten-food chance (passing out) with monsters near; DUNGEON MEMORY shows Luck; STATUS carries AC, Str, Dex, Con, Pw, gold and the score, and the map's two bottom status lines (which lag a turn and cut the score off) are dropped |
 | 12 | from `opus-g84` (Dlvl 9, score 1,620): `fight_` goes on to 35% HP only against level 1-3 monsters that use no items (a Woodland-elf took 47 HP to 14 in one action); unpaid items can be given back (`drop_`) in a shop, `pick_up_all` in a shop warns that everything must be paid for, and shop items in view say "for sale"; "orange spellbook" and "orange potion" are not food; `rest_full` on Elbereth is withheld with a monster that shoots or throws in a straight line; a blue jelly is shown as safe to melee for a cold-resistant character and its chill doesn't stop `fight_`; a `move_` that took game time (climbing out of a pit) is never hidden as "did nothing"; more ways of falling into a pit are noticed; `explore_N` says it follows the corridor on; a misspelled Elbereth says why it wasn't retried |
+| 13 | the rest of `opus-g84`'s list: `pick_up_<n>` takes one item from a pile; `force_box` (#force with the wielded weapon, warning that a plain blade can break) opens a locked box when you have no key; `pay` redraws the screen so the unpaid tags stay right; a missile that missed is remembered under its target; a walk blocked by a slow monster last seen on the way says so; remembered corpses keep a current age, and a later kill on a corpse's square no longer erases the older corpse's record |
 
 ### Differences from the reviewed design
 

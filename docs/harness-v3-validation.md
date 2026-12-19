@@ -311,7 +311,17 @@ rothe in one turn.
 | A misspelled Elbereth said "a monster is next to you" with none in view (2) | the real reason given |
 | `explore_1` walked 9 squares when it named a doorway 1 west (5) | the description says it follows the corridor on |
 
-Not fixed: a path blocked by a gray ooze said only "no known way there" (5); a thrown dagger under a monster drops out of
-ITEMS (2); `pay` and the unpaid tags vanish for one move after a partial payment (3, 4); no #force or kicking for locked
-boxes without a key (1, 5); no single-item pickup (1); the death itself - a fresh corpse can still blind you, and a
-one-step walk can't stop the monsters' replies once taken.
+Revision 13 took the rest:
+
+| Problem (legs) | Revision 13 |
+|---|---|
+| No single-item pickup (1) | `pick_up_<n>` for each item of a pile (tested: picks only the chosen item) |
+| Locked box with no key (1, 5) | `force_box` with the wielded weapon |
+| `pay` and unpaid tags vanished for a move after a partial payment (3, 4) | the screen is redrawn after paying |
+| A thrown dagger that missed vanished from ITEMS (2) | remembered under the target |
+| "No known way there" with a gray ooze out of sight in the corridor (5) | names the ooze and where it was last seen |
+| Remembered corpses kept the age from when last seen (g83 leg 8) | the age is worked out when shown |
+| An ettin corpse turned "age unknown" when stood on (g83 leg 20): a raven killed on the same square overwrote its record | earlier corpse records kept per square (replayed: "old, died 91 turns ago") |
+
+Left as game mechanics: a fresh corpse can still be rotten (the action warns with monsters near), and the monsters'
+replies to a one-step walk can't be interrupted.

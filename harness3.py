@@ -22,7 +22,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 12  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 13  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -87,6 +87,10 @@ HARNESS3_REV = 12  # 2: flee stops when hit; Weak or worse with prayer safe offe
 #                      on Elbereth with a shooter in line; a cold-resistant fight with a blue jelly is shown as safe and
 #                      doesn't stop on its chill; a move_ that took game time (climbing out of a pit) is never hidden as
 #                      "did nothing"; any fall into a pit is noticed; explore_N says it follows the corridor on
+#                  13: pick_up_<n> takes one item from a pile; force_box (#force with your weapon) for a locked box
+#                      with no key; pay redraws so the unpaid tags stay right; a missile that missed is remembered under
+#                      its target; a path blocked by an unseen slow monster names it; corpse ages of remembered items
+#                      stay current
 
 M1_POIS, M1_ACID, M1_NOHANDS = 0x10000000, 0x8000000, 0x2000
 TOUCH_STONES = {"cockatrice", "chickatrice"}  # rev 7: walks keep a square away from these where they can
@@ -287,6 +291,8 @@ class H3:
         self.hp_before = None       # rev 9: HP when the last view was shown
         self.feat_mem = {}          # rev 9: (depth, x, y) -> feature seen there (an altar under items stays one)
         self.last_pos = None
+        self.obj_body = {}          # rev 13: (depth, x, y) -> monster of a remembered corpse
+        self.corpse_hist = {}       # rev 13: (depth, x, y) -> {name: record} of earlier corpses on that square
         self.held = False           # rev 10: a monster holds you (from the messages)
         self.fast = False           # rev 10: intrinsic speed ("You feel quick!")
         self.slowed = set()         # rev 10: (depth, name) of monsters seen slowing down
@@ -464,12 +470,21 @@ class H3:
                     if re.search(r"\bboulders?$", text):
                         self.obj_mem.pop(key, None)
                         continue
-                    if nh.glyph_is_body(g):
+                    if nh.glyph_is_body(g) and self.rev >= 13:
+                        self.obj_mem[key] = text  # rev 13: the age is added when shown, so a remembered one stays current
+                        self.obj_body[key] = nh.permonst(g - nh.GLYPH_BODY_OFF).mname
+                        text += f" ({self.corpse_age_text(depth, xx, yy, self.obj_body[key])})"
+                    elif nh.glyph_is_body(g):
                         text += f" ({self.corpse_age_text(depth, xx, yy, nh.permonst(g - nh.GLYPH_BODY_OFF).mname)})"
-                    self.obj_mem[key] = text
+                        self.obj_mem[key] = text
+                    else:
+                        self.obj_mem[key] = text
+                        self.obj_body.pop(key, None)
                 elif key in self.obj_mem and ((nh.glyph_is_monster(g) and not nh.glyph_is_pet(g))
                                               or nh.glyph_is_invisible(g)):
-                    text = self.obj_mem[key] + " (a monster is standing on it)"
+                    text = self.obj_mem[key] + (f" ({self.corpse_age_text(depth, xx, yy, self.obj_body[key])})"
+                                                if self.rev >= 13 and key in self.obj_body else "") \
+                        + " (a monster is standing on it)"
                 else:
                     if key in self.obj_mem and A.cmap_at(glyphs, xx, yy) is not None:
                         del self.obj_mem[key]  # the square shows floor again: the item is gone
@@ -485,6 +500,8 @@ class H3:
     def corpse_age(self, depth, x, y, name):
         """Turns since this corpse's monster died, or None if we did not see it die."""
         rec = self.corpses.get((depth, x, y))
+        if self.rev >= 13 and (rec is None or rec[1] not in (name, "*")):
+            rec = self.corpse_hist.get((depth, x, y), {}).get(name, rec)
         if rec is not None and self.rev >= 9 and rec[1] == "*":
             return int(self.game.obs["blstats"][20]) - rec[0]
         if rec is None or rec[1] != name or (self.rev >= 7 and len(rec) > 2 and rec[2]):
@@ -550,6 +567,16 @@ class H3:
 
     def record_deaths(self, obs, msgs):
         """After an action: a monster that was killed leaves a corpse on its square; remember when."""
+        if self.rev >= 13:  # keep what each square held before, so a new kill there doesn't erase an older corpse
+            before = dict(self.corpses)
+            self._record_deaths(obs, msgs)
+            for k, rec in before.items():
+                if self.corpses.get(k) != rec and self.corpses.get(k, (None, None))[1] != rec[1]:
+                    self.corpse_hist.setdefault(k, {})[rec[1]] = rec
+            return
+        self._record_deaths(obs, msgs)
+
+    def _record_deaths(self, obs, msgs):
         bl = obs["blstats"]
         depth, turn = int(bl[12]), int(bl[20])
         if self.rev >= 9 and any(re.search(r"\b(kill|destroy)|\bdies\b|is killed", t) for t in msgs) \
@@ -1209,6 +1236,9 @@ class H3:
         if portable:
             acts["pick_up_all"] = "pick up everything on this square: " + "; ".join(portable)[:120] + (
                 " (not the statue)" if len(portable) < len(self.here) else "")
+            if self.rev >= 13 and len(portable) >= 2:
+                for i, t in enumerate(portable[:6], 1):
+                    acts[f"pick_up_{i}"] = f"pick up only {t}"
             if self.rev >= 12 and (x, y) in self.shop_squares(obs, depth):
                 acts["pick_up_all"] += (" - IN A SHOP: you must pay for all of it before leaving (drop_ gives "
                                         "back what you don't want)")
@@ -1387,6 +1417,15 @@ class H3:
         if self.rev >= 10:
             key = next((l for l, oc, t in inv if oc == nh.TOOL_CLASS and re.search(
                 r"\b(skeleton key|lock pick|credit card|key)\b", t)), None)
+            wep = next((t for l, oc, t in inv if "weapon in hand" in t and oc == nh.WEAPON_CLASS), None)
+            if self.rev >= 13 and not key and wep and (depth, x, y) in self.locked_box and any(
+                    re.search(r"\b(large box|chest)\b", t) for t in self.here):
+                blade = not re.search(r"\b(mace|club|hammer|flail|morning star|staff|aklys|whip)\b", wep)
+                safe = "Excalibur" in wep or not blade
+                acts["force_box"] = ("force the lock open with your wielded weapon (takes a few turns; then loot)" + (
+                    "" if safe else ": prying with a blade has a small chance to BREAK it") + (
+                    "; bashing can break potions inside" if not blade else ""))
+                self.why = [w for w in self.why if not w.startswith("loot:")]
             if key and (depth, x, y) in self.locked_box and any(re.search(r"\b(large box|chest)\b", t)
                                                                 for t in self.here):
                 acts["unlock_box"] = f"unlock the box here with {key} (takes a few turns; then loot)"
@@ -1503,6 +1542,9 @@ class H3:
         if m:
             kind = m.group(1)
             target = self.mons[int(m.group(m.lastindex)) - 1]
+            inv0 = self.inventory_items(obs)
+            what = next((re.sub(r"^(an?|\d+|the) ", "", t.split(" (")[0]) for l, oc, t in inv0
+                         if (kind == "throw" and l == m.group(2)) or (kind == "fire" and "(in quiver" in t)), "missile")
             d = self.in_line(obs, target)
             keys = {"throw": ["t", m.group(2)], "zap": ["z", m.group(2)], "fire": ["f"]}[kind]
             for k in keys:
@@ -1517,6 +1559,12 @@ class H3:
                 msgs += self.clear_display()
             if self.rev >= 9 and kind == "zap":
                 self.note_zap(m.group(2), msgs)
+            if self.rev >= 13 and kind in ("throw", "fire") and any(re.search(r"\bmiss", t) for t in msgs) \
+                    and not any(re.search(r"\b(kill|destroy)", t) for t in msgs):
+                g = int(game.obs["glyphs"][target["y"], target["x"]])
+                k = (int(game.obs["blstats"][12]), target["x"], target["y"])
+                if nh.glyph_is_monster(g) and k not in self.obj_mem:
+                    self.obj_mem[k] = f"your thrown {what} (probably here, under the {target['name']})"
             return " | ".join(msgs) or ("(no message: it missed or had no visible effect)" if self.rev >= 9
                                         else "(done)"), None
         if action == "flee":
@@ -1530,6 +1578,23 @@ class H3:
             return " | ".join(msgs) or "(waited a turn)", None
         if action == "pick_up_food":
             return self.pick_up_food(), None
+        m = re.fullmatch(r"pick_up_(\d)", action)
+        if m and self.rev >= 13:
+            return self.pick_up_one(self.desc[action][len("pick up only "):]), None
+        if action == "force_box" and self.rev >= 13:
+            game.press(chr(ord("f") | 0x80))  # #force
+            for _ in range(4):
+                top = A.screen_text(game.obs).splitlines()[0]
+                if re.search(r"force its lock\?|pry it open\?|\[ynq\]", top):
+                    game.press("y" if re.search(r"(large box|chest)", top) else "n")
+                else:
+                    break
+            ok, msgs = self.settle()
+            if any(re.search(r"succeed in forcing|You (pry|bash) it open|lock is broken|In fact, you've totally "
+                             r"destroyed", t) for t in msgs):
+                self.locked_box.discard((int(game.obs["blstats"][12]), int(game.obs["blstats"][0]),
+                                         int(game.obs["blstats"][1])))
+            return " | ".join(msgs) or "(working on the lock: force_box again if it stopped)", None
         if action == "engrave_elbereth":
             return self.engrave_elbereth(), None
         if action == "pray":
@@ -1631,6 +1696,8 @@ class H3:
                     else:
                         break
             ok, msgs = self.settle()
+            if self.rev >= 13:
+                game.press("\x12")  # rev 13: redraw (no game time) so the inventory's unpaid tags are current
             return " | ".join(msgs), None
         if action == "dip_for_excalibur":
             sword = next(l for l, oc, t in self.inventory_items(obs) if "long sword" in t and "weapon in hand" in t)
@@ -1645,6 +1712,24 @@ class H3:
         if m:
             return self.item_command(m.group(1), m.group(2)), None
         raise ValueError(f"unknown harness v3 action {action!r}")
+
+    def pick_up_one(self, text):
+        """Rev 13: from the pick-up menu take only the entry matching text."""
+        game = self.game
+        game.press(",")
+        want = re.sub(r"^(an?|the|\d+) ", "", text)
+        got = None
+        for _ in range(5):
+            screen = A.screen_text(game.obs)
+            if not ("Pick up what?" in screen or re.search(r"\(\d+ of \d+\)|\(end\)", screen)):
+                break
+            for letter, t in menu_entries(screen):
+                if got is None and (t == text or re.sub(r"^(an?|the|\d+) ", "", t) == want or want in t):
+                    game.press(letter)
+                    got = t
+            game.press(">" if re.search(r"\((\d+) of (?!\1)\d+\)", screen) else "\r")
+        ok, msgs = self.settle()
+        return " | ".join(msgs) or ("(picked up)" if got else "(that item was not in the pick-up list)")
 
     def unlock(self, d):
         """Rev 10: apply a key (lock pick, credit card) to the box here (d None) or the door in direction d."""
@@ -2444,7 +2529,7 @@ class H3:
         spots += [p for p, n in self.remembered_slow(depth).items() if n in TOUCH_STONES]
         return {(sx + dx, sy + dy) for sx, sy in spots for dx in (-1, 0, 1) for dy in (-1, 0, 1)}
 
-    def path(self, goals, avoid=True, traps=False, keep_off=False):
+    def path(self, goals, avoid=True, traps=False, keep_off=False, ignore_hidden=False):
         """Shortest walk over the known map from where you stand to any square in goals, as a list of squares (empty
         if you are on a goal), or None. avoid: around non-pet monsters; traps: allow known traps. Boulders, boulders
         that would not move and locked doors are never on the way."""
@@ -2459,7 +2544,7 @@ class H3:
         start, goals = (x, y), set(goals)
         if start in goals:
             return []
-        hidden = self.remembered_slow(depth) if self.rev >= 5 else {}
+        hidden = self.remembered_slow(depth) if self.rev >= 5 and not ignore_hidden else {}
         danger = self.stone_danger(depth) if keep_off else set()
         H, W = glyphs.shape
         parent = {start: None}
@@ -2531,6 +2616,13 @@ class H3:
                         if m:
                             return (f"(no free way: {'the' if m['status'] != 'hostile' else 'a'} {m['status']} "
                                     f"{m['name']} {A.offset_text(m['dx'], m['dy'])} is in the way)"), msgs
+                if self.rev >= 13:
+                    hid = self.remembered_slow(depth)
+                    q = self.path(goals, avoid=False, traps=True, ignore_hidden=True)
+                    spot = next((sq for sq in (q or []) if sq in hid), None)
+                    if spot:
+                        return (f"(no free way: a {hid[spot]} last seen {A.offset_text(spot[0] - x, spot[1] - y)} "
+                                "may still stand in the way, out of sight)"), msgs
                 return "(no known way there)", msgs
             nx, ny = p[0]
             gn = int(obs["glyphs"][ny, nx])
