@@ -22,7 +22,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 11  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 12  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -81,6 +81,12 @@ HARNESS3_REV = 11  # 2: flee stops when hit; Weak or worse with prayer safe offe
 #                      for any known locked door; a second kill on a corpse pile dates the corpse on top; eating any
 #                      corpse with monsters near warns of the 1-in-7 rotten-food chance; Luck shown in DUNGEON MEMORY;
 #                      STATUS carries AC, Pw, gold and the score instead of the map's two bottom lines (which lag)
+#                  12: from opus-g84 (Dlvl 9): fight_ goes on to 35% only against level 1-3 monsters that use no
+#                      items (a Woodland-elf took 47 to 14 HP); unpaid items can be dropped (given back) in a shop and
+#                      pick_up_all there warns; shop items carry "for sale"; "orange spellbook" is not food; no rest
+#                      on Elbereth with a shooter in line; a cold-resistant fight with a blue jelly is shown as safe and
+#                      doesn't stop on its chill; a move_ that took game time (climbing out of a pit) is never hidden as
+#                      "did nothing"; any fall into a pit is noticed; explore_N says it follows the corridor on
 
 M1_POIS, M1_ACID, M1_NOHANDS = 0x10000000, 0x8000000, 0x2000
 TOUCH_STONES = {"cockatrice", "chickatrice"}  # rev 7: walks keep a square away from these where they can
@@ -127,6 +133,8 @@ FOOD_RE = re.compile(r"\b(food ration|cram ration|lembas wafer|K-ration|C-ration
                      r"bananas?|carrots?|melons?|pancakes?|candy bars?|eggs?|lumps? of royal jelly|tripe ration|"
                      r"meatballs?|slime molds?|kelp fronds?|eucalyptus lea(f|ves)|cream pies?|cloves? of garlic|"
                      r"sprigs? of wolfsbane|lichen corpses?|lizard corpses?)\b")
+FOOD_RE12 = re.compile(FOOD_RE.pattern + r"(?!\s+(?:spellbook|potion|gem|stone|ring|amulet|wand|cloak|scroll|"
+                                                  r"glass|dragon|jelly))")  # rev 12: "an orange spellbook" is no food
 ARMOR_SLOTS = [("cloak", r"cloak|robe|mantle|apron|tunic|smock|opera"),
                ("helmet", r"helm|hat|helmet|fedora|cornuthaum|dunce cap|cap\b"),
                ("boots", r"boots|shoes"), ("gloves", r"gloves|gauntlets"), ("shield", r"shield|buckler"),
@@ -212,7 +220,9 @@ class Watch:
         for t in msgs:
             if self.h3.rev >= 9 and re.search(r"wave of psychic energy|locks on to your|not affected by", t):
                 continue  # rev 9: a blast that hurts stops on the HP drop; harmless ones don't stop you
-            if self.h3.rev >= 9 and re.search(r"You see here (?:an? |\d+ )?(?:\w+ )*?(food ration|cram ration|lembas|"
+            if self.h3.rev >= 12 and re.search(r"You see here", t) and not FOOD_RE12.search(t):
+                pass
+            elif self.h3.rev >= 9 and re.search(r"You see here (?:an? |\d+ )?(?:\w+ )*?(food ration|cram ration|lembas|"
                                               r"K-ration|C-ration|tin|fortune cookie|apple|orange|banana|carrot|melon|"
                                               r"pancake|candy bar|egg|lump of royal jelly|tripe ration|meatball|"
                                               r"slime mold|kelp frond|eucalyptus leaf|cream pie|clove of garlic)", t):
@@ -442,6 +452,7 @@ class H3:
         glyphs, chars, sd = obs["glyphs"], obs["chars"], obs["screen_descriptions"]
         out = []
         H, W = glyphs.shape
+        shop = self.shop_squares(obs, depth) if self.rev >= 12 else set()
         for yy in range(H):
             for xx in range(W):
                 if (xx, yy) == (x, y):
@@ -465,6 +476,8 @@ class H3:
                     continue
                 if self.rev >= 8 and key in self.trap_mem:
                     text += " (a TRAP went off on that square)"
+                if (xx, yy) in shop:
+                    text += " (in a shop: for sale)"
                 out.append({"x": xx, "y": yy, "steps": dist.get((xx, yy)), "text": text, "dx": xx - x, "dy": yy - y})
         out.sort(key=lambda i: (i["steps"] is None, i["steps"] or 0, max(abs(i["dx"]), abs(i["dy"])), i["y"], i["x"]))
         return out[:8]
@@ -738,6 +751,8 @@ class H3:
                     facts.append("in line")
                 tags = self.tags(obs, m) if m["status"] != "tame" else []
                 extra = danger_of(m["name"]) if m["status"] != "tame" and not tags else ""
+                if self.rev >= 12 and m["name"] in A.COLD_PASSIVE and A.cold_resistant(obs):
+                    extra = "its touch is cold, but you are cold resistant: meleeing it is safe"
                 if self.rev >= 9:
                     if m["name"].startswith("baby ") or int(bl[25]) & nh.BL_MASK_HALLU:
                         extra = ""
@@ -1109,7 +1124,8 @@ class H3:
             acts["explore_auto"] = ("explore unexplored exits one after another; stops when something happens "
                                     "(a new monster, an item, a message)")
         for i, t in enumerate(targets, 1):
-            acts[f"explore_{i}"] = f"walk to exploration target #{i} (see NAVIGATION)"
+            acts[f"explore_{i}"] = f"walk to exploration target #{i} (see NAVIGATION)" + (
+                "; then keep following the corridor or dark area on while it continues" if self.rev >= 12 else "")
         for i, it in enumerate(self.items, 1):
             if it["steps"] is not None and "a monster is standing on it" not in it["text"]:
                 acts[f"goto_I{i}"] = f"walk to I{i} {it['text']} and stop on it"
@@ -1150,7 +1166,13 @@ class H3:
         # Recovering and waiting.
         movers = [m for _, m in hostile if m["dist"] <= 6 and (m["p"] is None or m["p"].mmove >= 3)]
         all_respect = all("IGNORES ELBERETH" not in self.tags(obs, m) for _, m in hostile)
-        if hp < maxhp and ((not movers and not adjacent) or (on_elbereth and all_respect)):
+        shooter = [m for _, m in hostile if self.rev >= 12 and m["dist"] <= 8
+                   and (m["dx"] == 0 or m["dy"] == 0 or abs(m["dx"]) == abs(m["dy"]))
+                   and any(t.startswith("USES ITEMS") for t in self.tags(obs, m))]
+        if shooter and on_elbereth and hp < maxhp and not (not movers and not adjacent):
+            self.why.append(f"rest_full: the {shooter[0]['name']} {A.offset_text(shooter[0]['dx'], shooter[0]['dy'])} "
+                            "can shoot or throw at you in a straight line, and Elbereth doesn't stop missiles")
+        if hp < maxhp and ((not movers and not adjacent) or (on_elbereth and all_respect and not shooter)):
             acts["rest_full"] = ("rest until HP is full (up to 300 turns); stops when a new monster shows up, you are "
                                  "hurt, or you get hungrier" + ("; on Elbereth: also when the engraving is smudged"
                                                                 if on_elbereth else ""))
@@ -1187,6 +1209,9 @@ class H3:
         if portable:
             acts["pick_up_all"] = "pick up everything on this square: " + "; ".join(portable)[:120] + (
                 " (not the statue)" if len(portable) < len(self.here) else "")
+            if self.rev >= 12 and (x, y) in self.shop_squares(obs, depth):
+                acts["pick_up_all"] += (" - IN A SHOP: you must pay for all of it before leaving (drop_ gives "
+                                        "back what you don't want)")
             if any(re.search(r"\b(large box|chest|ice box)\b", t) for t in self.here):
                 acts["loot"] = "open the box or chest here and see what is inside"
         worn_slots = {armor_slot(t) for _, oc, t in inv if oc == nh.ARMOR_CLASS and "(being worn)" in t}
@@ -1236,6 +1261,9 @@ class H3:
             if (spare or int(bl[22]) >= 1 or under == 27) and l != "$" and "(being worn)" not in t and "weapon in hand" not in t \
                     and " hand)" not in t:
                 acts[f"drop_{l}"] = f"drop {l} - {t}" + (" (on the altar: shows whether it is cursed)" if under == 27 else "")
+            if self.rev >= 12 and "unpaid" in t and "(being worn)" not in t and "weapon in hand" not in t \
+                    and " hand)" not in t:
+                acts[f"drop_{l}"] = f"give back {l} - {t} (drop it in the shop: you then owe nothing for it)"
         sword = next(((l, t) for l, oc, t in inv if "long sword" in t and "weapon in hand" in t
                       and "Excalibur" not in t), None)
         turn, last = int(bl[20]), tracker.last_pray_turn
@@ -1367,7 +1395,7 @@ class H3:
                 if key and not (dx and dy) and (depth, x + dx, y + dy) in self.locked \
                         and A.cmap_at(glyphs, x + dx, y + dy) in A.CLOSED_DOORS:
                     acts[f"unlock_door_{d}"] = f"unlock the locked door {d} with {key} (takes a few turns)"
-        food = [t for t in self.here if FOOD_RE.search(t)]
+        food = [t for t in self.here if (FOOD_RE12 if self.rev >= 12 else FOOD_RE).search(t)]
         if food and len(food) < len(self.here):
             acts["pick_up_food"] = "pick up only the food here: " + "; ".join(food)[:100]
         return acts
@@ -1665,7 +1693,7 @@ class H3:
             if not ("Pick up what?" in screen or re.search(r"\(\d+ of \d+\)|\(end\)", screen)):
                 break
             for letter, text in menu_entries(screen):
-                if FOOD_RE.search(text):
+                if (FOOD_RE12 if self.rev >= 12 else FOOD_RE).search(text):
                     game.press(letter)
                     picked.append(text)
             game.press(">" if re.search(r"\((\d+) of (?!\1)\d+\)", screen) else "\r")
@@ -2024,6 +2052,9 @@ class H3:
                     and mon["name"] not in EXPLODES and (self.rev < 9 or mon["p"].mmove <= 12))
             if self.rev >= 9 and int(bl[25]) & nh.BL_MASK_HALLU:
                 weak = False  # the name is made up
+            if self.rev >= 12 and weak and (mon["p"].mlevel > 3 or any(
+                    t.startswith("USES ITEMS") for t in self.tags(game.obs, mon))):
+                weak = False  # rev 12: armed humanoids and level 4-5 monsters hit too hard for the 35% rule
             le = self.rev >= 9  # rev 9: exactly 60% stops too
             if ((hp * 20 <= maxhp * 7) if le else (hp * 20 < maxhp * 7)) if weak else \
                     ((hp * 5 <= maxhp * 3) if le else (hp * 5 < maxhp * 3)):
@@ -2037,6 +2068,7 @@ class H3:
                 break
             if self.rev >= 9:
                 odd = next((t for t in m if not re.search(r"not affected|You feel (a little )?(better|worse)", t)
+                            and not (self.rev >= 12 and re.search(r"mild chill|You feel a mild", t))
                             and re.search(r"corrode|rusts|rusty|rots|burns?\b|stuck to you|stole|steals|seduces|"
                                           r"charms you|You feel|feverish|turns? to flee", t)), None)
                 if odd:
@@ -2190,7 +2222,13 @@ class H3:
             return f'(the first try came out as "{first}"; tried again) ' + r
         elif self.engraving:
             head = f'(the engraving came out as "{self.engraving}", which does not count: try again)'
-            if self.rev >= 10:
+            if self.rev >= 12:
+                near = any(m["dist"] == 1 and m["status"] in ("hostile", "unknown") for m in self.scan_monsters(game.obs))
+                head = head[:-1] + ("; not retried automatically while a monster is next to you)" if near else
+                                    "; already retried automatically)" if getattr(self, "_retrying", 0) else
+                                    "; not retried automatically at low HP)" if int(bl[10]) * 3 < int(bl[11]) else
+                                    "; the automatic retries are used up)")
+            elif self.rev >= 10:
                 head = head[:-1] + "; not retried automatically while a monster is next to you)"
         else:
             head = "(engraving failed)"
@@ -2225,7 +2263,9 @@ class H3:
                 self.tracker.under_me[(depth, x, y)] = 19
                 self.feat_mem.pop((depth, x, y), None)
             if re.search(r"You fall into a pit|You land on a set of sharp iron spikes|"
-                         r"You are still in a pit|still in a pit", joined):
+                         r"You are still in a pit|still in a pit", joined) or (
+                    self.rev >= 12 and re.search(r"(fall|fell) into (a|your|the|an?) .*?pit|into a hole|"
+                                                 r"There is a (spiked )?pit here\. .*(still|fall)", joined)):
                 self.in_pit = True
             if re.search(r"You crawl to the edge of the pit|You float up, out of the pit|out of the pit", joined):
                 self.in_pit = False

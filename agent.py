@@ -1780,7 +1780,9 @@ class Session:
             d = action.split("_", 1)[1]
             if d in DIRS:  # rev 7: a boulder that would not move is not offered as a step again
                 self.h3.blocked.add((before[2], before[0] + DIRS[d][0], before[1] + DIRS[d][1]))
-        if action.startswith(("move_", "run_", "explore_", "travel_")) and after == before and mode == "normal":
+        if action.startswith(("move_", "run_", "explore_", "travel_")) and after == before and mode == "normal" \
+                and not (self.h3 and self.h3.rev >= 12 and int(game.obs["blstats"][20]) > turn_before):
+            # (rev 12: a step that took game time did something - climbing out of a pit, pulling free of a web)
             if not re.search(r"\b(hit|miss|bite|kill|attack|swap|destroy)", msg.lower()):
                 d = action.split("_", 1)[1] if action.startswith(("move_", "run_")) else None
                 g = int(obs["glyphs"][before[1] + DIRS[d][1], before[0] + DIRS[d][0]]) if d in DIRS else -1

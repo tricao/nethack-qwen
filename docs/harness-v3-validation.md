@@ -289,3 +289,29 @@ Revision 11 took the rest of the list:
 
 Still not fixed: the corpse age differing by a few turns between ITEMS and ON THIS SQUARE (8), and an ettin corpse
 turning "age unknown" when stood on (20).
+
+## opus-g84 (revision 11)
+
+A lawful human Valkyrie on seed 84, 6 legs (reports in `runs/opus-g84-leg<N>-report.txt`). 430 moves, 3,647 turns,
+Dlvl 9, score 1,620: much the weakest recent game. A water nymph stole its sword in a shop; killing her there made her
+loot shop property, and `pick_up_all` grabbed five more items it couldn't pay for. With no way to give them back it dug
+out, and the shopkeeper kept its pack, all its food included. Later one `fight_` against a Woodland-elf took it from 47
+HP to 14, and after eating a corpse that came up rotten (the 1-in-7 chance), blind and at 20 HP, it was killed by a
+rothe in one turn.
+
+| Problem (legs) | Revision 12 |
+|---|---|
+| `fight_` vs a Woodland-elf ran to 14/47 HP: the 35% "weak monster" rule covered level 4-5 armed monsters (5) | 35% only vs level 1-3 monsters that use no items |
+| No way to give back unpaid items; trapped in the shop (3, 4) | `drop_` for every unpaid item; `pick_up_all` in a shop warns |
+| Shop items seen from outside looked free (4) | "(in a shop: for sale)" |
+| "Food here" stops and `pick_up_food` on an orange spellbook (4, 5) | colour words before spellbook, potion, gem and the like are not food |
+| `rest_full` on Elbereth offered with an archer in line (2) | withheld, with the reason |
+| Blue jelly tagged never-melee for a cold-resistant Valkyrie; `fight_` stopped on every chill (4) | shown as safe; the chill doesn't stop |
+| In a pit, each `move_` vanished after one try (5) | a step that took game time is never "did nothing" |
+| A misspelled Elbereth said "a monster is next to you" with none in view (2) | the real reason given |
+| `explore_1` walked 9 squares when it named a doorway 1 west (5) | the description says it follows the corridor on |
+
+Not fixed: a path blocked by a gray ooze said only "no known way there" (5); a thrown dagger under a monster drops out of
+ITEMS (2); `pay` and the unpaid tags vanish for one move after a partial payment (3, 4); no #force or kicking for locked
+boxes without a key (1, 5); no single-item pickup (1); the death itself - a fresh corpse can still blind you, and a
+one-step walk can't stop the monsters' replies once taken.
