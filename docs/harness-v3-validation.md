@@ -325,3 +325,38 @@ Revision 13 took the rest:
 
 Left as game mechanics: a fresh corpse can still be rotten (the action warns with monsters near), and the monsters'
 replies to a one-step walk can't be interrupted.
+
+## opus-g85 (revision 13)
+
+A lawful human Valkyrie on seed 85, 8 legs (reports in `runs/opus-g85-leg<N>-report.txt`). 602 moves, 4,735 turns,
+Dlvl 12, score 7,847; Excalibur on the first dip at the Oracle. Killed on the Big Room (Dlvl 12) by a blue dragon and a
+gray dragon breathing lightning and missiles while it was blind, from 67 HP to 1 in about four moves; prayer was not
+offered at HP 1/67, 525 turns after the last one.
+
+| Problem (legs) | Revision 14 |
+|---|---|
+| `loot` showed "You carefully open the chest..." and took nothing (3, 5): the "Do what with" menu closes on its letter, so the harness's extra Enter submitted the next menu empty | fixed (replayed at move 182: it took a potion, three gems and a spellbook) |
+| `pay` answered yes to "Itemized billing?" (capital I) and left every item to be paid by hand (5) | answered no |
+| Amnesia: its message taken for a question; forgotten areas still counted as explored, "no unexplored exits" (1, 2) | the message is normal; the harness forgets its map memory too (replayed: exploring offered again at once) |
+| A land mine and a polymorph trap found by searching, hidden under items, walked onto (4, 7) | remembered; KNOWN TRAPS listed |
+| A shopkeeper in the doorway blocked every route; "no unexplored exits" (5) | the walk waits for it to step aside |
+| `descend` offered with boulders blocking every path, then "no known way there" (6) | offers respect boulders; the walk says pushing is the way |
+| A thrown dagger that hit the floating eye vanished from ITEMS (6) | remembered under the target, hit or miss |
+| Stalker corpses (invisible when killed) "age unknown" (7) | dated from the square attacked |
+| explore_auto walked next to an ochre jelly (7) | walks keep a square away from ochre jellies and gelatinous cubes |
+| No `pray` at HP 1/67 525 turns after the last prayer (8, the death) | offered near death after 300+ turns, marked as a gamble |
+| No way to throw a short sword at a floating eye (8) | spare weapons can be thrown at never-melee monsters |
+| "You see here" messages from squares already passed (2, 3, 4, 5, 7) | marked "(passed on the way: ...)" |
+| "Valkyrie is about to die." offered as a floor item (8) | floor items must read like items |
+| Two east doors dropped from the targets for good (2) | an unreachable target is retried after 40 moves or when it changes |
+| No way to donate to a temple priest (4) | `donate` |
+| "Strange object" in a shop: no mimic warning (1) | warned |
+| Chickatrice "NEVER MELEE" while melee was offered (6) | the tag says a wielded weapon is safe |
+| A breath attack gave no direction (8) | a warning that breath travels in straight lines |
+| `pick_up_1` refused a heavy item without asking (7) | a chosen item is taken even if heavy |
+
+Tried and dropped: ranking room-wall search spots next to already-searched ones last (6). On a scripted test (seed 206)
+it hid the one spot next to a hidden door and left the player searching level 1 for 230 moves.
+
+Not fixed: an eating interruption leaves a partly eaten ration (1, game behaviour); a corridor square under you not drawn
+(3); pushing a boulder one square per action (3); attacking an invisible monster (4); a route past a known dragon (8).

@@ -1382,6 +1382,8 @@ class Session:
             return mode, allowed
         if mode == "question" and not live:
             return "normal", None
+        if mode == "text" and self.h3.rev >= 14 and not int(game.obs["misc"][1]) and not live:
+            return "normal", None  # rev 14: a message ending in "?" ("Who was that Maud person anyway?") is no question
         if mode == "normal" and int(game.obs["misc"][1]):
             game.press("\x1b")
             self.history.append({"action": "(auto) close a text question", "message": "(closed with Escape)"})
