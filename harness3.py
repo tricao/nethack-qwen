@@ -22,7 +22,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 14  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 15  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -101,6 +101,12 @@ HARNESS3_REV = 14  # 2: flee stops when hit; Weak or worse with prayer safe offe
 #                      never taken for floor items; donate to a temple priest; mimic warning on "strange object"; an
 #                      unreachable exploration target is retried after 40 moves or as soon as it changes; a message
 #                      ending in "?" is no question when NetHack isn't waiting for an answer
+#                  15: from opus-g86 (Dlvl 7): honest prayer odds (no "works more often" next to "probably fails");
+#                      Elbereth's misspelling odds; loot leaves gray stones (loadstones) in the box; encumbrance in
+#                      STATUS and speed; overloaded: no walking or fighting offered; an undroppable stone isn't offered
+#                      for dropping and prayer is offered to uncurse it; werecreature tag; rests stop when you change
+#                      form; killed slow monsters no longer block walks; unidentified cloaks wearable; engrave-test
+#                      unknown wands; a walk stops for food on a square only once
 
 M1_POIS, M1_ACID, M1_NOHANDS = 0x10000000, 0x8000000, 0x2000
 TOUCH_STONES = {"cockatrice", "chickatrice"}  # rev 7: walks keep a square away from these where they can
@@ -159,8 +165,22 @@ def _txt(b):
     return bytes(b).decode("latin1").rstrip("\x00").strip()
 
 
-def armor_slot(text):
+ENCUMBRANCE = ["", "Burdened", "Stressed", "Strained", "Overtaxed", "Overloaded"]
+
+
+# Rev 15: chance a prayer in major trouble works N turns after the last (successful) one, Luck 0: the prayer timeout
+# is set to rnz(350) and must have run down below 200 (simulated from NetHack's rnz).
+PRAY_ODDS = [(300, "6 times in 10"), (350, "2 times in 3"), (450, "3 times in 4"), (550, "8 times in 10"),
+             (10**9, "9 times in 10")]
+
+
+def armor_slot(text, rev=0):
     low = text.lower()
+    if rev >= 15:  # rev 15: unidentified appearances
+        if re.search(r"\b(cope|cape|piece of cloth|opera cloak)\b", low):
+            return "cloak"
+        if re.search(r"\b(plumed|etched|crested|visored) helmet\b", low):
+            return "helmet"
     for slot, pat in ARMOR_SLOTS:
         if re.search(pat, low):
             return slot
@@ -234,12 +254,19 @@ class Watch:
         for t in msgs:
             if self.h3.rev >= 9 and re.search(r"wave of psychic energy|locks on to your|not affected by", t):
                 continue  # rev 9: a blast that hurts stops on the HP drop; harmless ones don't stop you
+            if self.h3.rev >= 15 and re.search(r"You turn into|You feel feverish|You return to (?:human|your)|"
+                                               r"Your armor falls|You drop your|You break out of your armor", t):
+                return "you changed form"
             if self.h3.rev >= 12 and re.search(r"You see here", t) and not FOOD_RE12.search(t):
                 pass
+            elif self.h3.rev >= 15 and re.search(r"You see here", t) and (
+                    int(bl[12]), int(bl[0]), int(bl[1])) in self.h3.food_stops:
+                pass  # rev 15: already stopped here for this food
             elif self.h3.rev >= 9 and re.search(r"You see here (?:an? |\d+ )?(?:\w+ )*?(food ration|cram ration|lembas|"
                                               r"K-ration|C-ration|tin|fortune cookie|apple|orange|banana|carrot|melon|"
                                               r"pancake|candy bar|egg|lump of royal jelly|tripe ration|meatball|"
                                               r"slime mold|kelp frond|eucalyptus leaf|cream pie|clove of garlic)", t):
+                self.h3.food_stops.add((int(bl[12]), int(bl[0]), int(bl[1])))
                 return "food here"
             if self.h3.rev >= 4 and (PET_MSG.search(t) or re.search(
                     r"You see here|There are (?:several|many) objects here|Things that are here|You feel here", t)):
@@ -291,6 +318,8 @@ class H3:
         self.trap_mem = set()       # rev 8: (depth, x, y) where a trap went off
         self.trap_names = {}        # rev 14: (depth, x, y) -> trap found there by searching
         self.bad_glyph = {}         # rev 14: what an unreachable target looked like when it was marked
+        self.stuck_stone = False    # rev 15: a stone you carry could not be dropped (a cursed loadstone)
+        self.food_stops = set()     # rev 15: squares a walk already stopped at for food
         self.last_msgs = ""         # rev 8: messages of the last action
         self.still = {}             # rev 9: (depth, name) -> (x, y, step first seen there)
         self.all_mons = []          # rev 9: every monster on the map now
@@ -416,6 +445,10 @@ class H3:
                        "is safe; its hiss can still start stoning - eat a lizard or acidic corpse if it does")
         elif hazard and not (name == "floating eye" and blind):
             out.append(f"NEVER MELEE ({hazard})")
+        elif self.rev >= 15 and name.startswith("were"):
+            out.append("LYCANTHROPY: its bite in animal form can make you a were-creature (you then turn into one at "
+                       "random, dropping armor and weapon; a safe prayer, holy water or wolfsbane cures it) - kill it "
+                       "at range, or while it is in @ form")
         elif name == "acid blob":
             out.append("PASSIVE: hitting it corrodes your weapon")
         if name in STEALS:
@@ -799,6 +832,8 @@ class H3:
                     facts[0] = "all around you (you are inside it)"
                 if m["p"] is not None:
                     you = "12, fast" if self.rev >= 10 and self.fast else "12"
+                    if self.rev >= 15 and int(bl[22]) >= 1:
+                        you += ", but slowed by your load: " + ENCUMBRANCE[min(int(bl[22]), 5)]
                     slow = (self.rev >= 10 and (int(bl[12]), m["name"]) in self.slowed)
                     facts.append(f"speed {m['p'].mmove}{' but slowed' if slow else ''} (you {you}), "
                                  f"level {m['p'].mlevel}, AC {m['p'].ac}")
@@ -874,7 +909,9 @@ class H3:
             if self.poly:
                 lines.append(f"YOU ARE POLYMORPHED into a {self.poly}: the HP shown are the {self.poly}'s; at 0 you "
                              "return to your own form instead of dying" + ("; it has no hands, so no weapons, armor, "
-                             "rings or engraving" if self.nohands() else ""))
+                             "rings or engraving" if self.nohands() else "") + (
+                                 "; changing form made your armor and weapon fall off or break: when you are yourself "
+                                 "again, pick them up and put them back on" if self.rev >= 15 else ""))
         if self.items:
             lines.append("ITEMS IN VIEW:")
             lines += [f"  I{i} {it['text']}: {A.offset_text(it['dx'], it['dy'])} "
@@ -1096,14 +1133,28 @@ class H3:
         if self.prayer_ok(obs, mons):
             acts["pray"] = "pray to your god (it fixes HP 1/7 or less, Weak hunger, illness, stoning, lycanthropy)"
             last, turn = tracker.last_pray_turn, int(bl[20])
-            if self.rev >= 14 and last >= 0 and turn - last <= 700 and not self.pray_timeout_ok(turn):
+            if self.rev >= 15 and last >= 0 and not self.pray_timeout_ok(turn):
+                odds = next(o for t_, o in PRAY_ODDS if turn - last <= t_)
+                acts["pray"] += (f"; A GAMBLE: {turn - last} turns since the last prayer, so it works about {odds}"
+                                 + (" (less: your Luck is bad)" if turn < self.luck_bad_until else "")
+                                 + ". If it fails you stand helpless for 3 turns while monsters attack, and your god "
+                                   "may smite you - Elbereth, fleeing or a healing potion are better if you have them")
+            elif self.rev >= 15 and turn < self.luck_bad_until:
+                acts["pray"] += ("; your Luck is bad, so it will PROBABLY FAIL (and anger your god; you stand helpless "
+                                 "for 3 turns): offered only because you are likely to die otherwise")
+            elif self.rev >= 14 and last >= 0 and turn - last <= 700 and not self.pray_timeout_ok(turn):
                 acts["pray"] += (f" - A GAMBLE: only {turn - last} turns since the last prayer; it works more often "
                                  "than not by now, but if it fails your god may smite you")
             timeout_ok = self.pray_timeout_ok(turn)
-            if self.rev >= 4 and (not timeout_ok or turn < self.luck_bad_until):
+            if self.rev >= 4 and self.rev < 15 and (not timeout_ok or turn < self.luck_bad_until):
                 acts["pray"] += ("; you prayed only recently or your Luck is bad, so it will PROBABLY FAIL (and anger your god): offered "
                                  "only because you are likely to die otherwise - Elbereth, fleeing or a healing "
                                  "potion are better if you have them")
+        stone = self.rev >= 15 and any(re.search(r"\bgray stones?\b|loadstone", t) for _, _, t in inv) and (
+            self.stuck_stone or any(re.search(r"\bcursed loadstone", t) for _, _, t in inv))
+        if stone and "pray" not in acts and self.pray_timeout_ok(int(bl[20])) and int(bl[20]) >= self.luck_bad_until:
+            acts["pray"] = ("pray to your god: a cursed stone you can't drop is a minor trouble that a safe prayer "
+                            "fixes (it uncurses the stone, so you can drop it)")
         heal = A.healing_potion(obs)
         if heal and hp < maxhp:
             acts["quaff_healing"] = f"drink your best known healing potion ({heal[0]} - {heal[1]})"
@@ -1122,10 +1173,23 @@ class H3:
                 and not (self.rev >= 7 and (self.nohands() or self.engulfer(obs)))):
             acts["engrave_elbereth"] = ("write Elbereth in the dust here: most monsters won't melee you while you "
                                         "stand on it (not @ humans/elves or minotaurs); attacking from it erases it")
+            if self.rev >= 15:
+                acts["engrave_elbereth"] += ("; about 1 dust engraving in 4 comes out misspelled (then just write "
+                                             "again: each try takes one turn)")
             if self.rev >= 3 and cond & nh.BL_MASK_BLIND:
                 acts["engrave_elbereth"] += ("; you are BLIND: each letter may come out wrong (it works only about "
                                              "1 time in 3) and you can't read it back to check")
 
+        if self.rev >= 15 and not busy and not door_sq and not cond & (nh.BL_MASK_LEV | nh.BL_MASK_BLIND) \
+                and under not in (A.UPSTAIR, A.DNSTAIR, 27, 31) and not self.nohands() and not self.engulfer(obs):
+            for l, oc, t in inv:
+                if oc == nh.WAND_CLASS and unidentified(t, "wand") and "(0:" not in t and "cancelled" not in t:
+                    acts[f"engrave_test_{l}"] = (f"engrave with {l} - {t} to learn what it is: one turn, uses a "
+                                                 "charge if it zaps; the message names it or hints (\"gravel flies "
+                                                 "up\" digging, \"bugs out\" fire, \"lightning arcs\" lightning...)")
+        if self.rev >= 15 and "engrave_elbereth" not in acts and door_sq and (respects or not near6) \
+                and not on_elbereth:
+            self.why.append("engrave_elbereth: you can't engrave on a doorway or stairs - step off it first")
         # Fighting.
         armed = any("weapon in hand" in t for _, _, t in inv) and not self.nohands()
         for i, m in adjacent:
@@ -1159,7 +1223,9 @@ class H3:
                 if self.no_melee(obs, m) or m["name"] == "floating eye":
                     for l, t in spare_w[:2]:
                         acts.setdefault(f"throw_{l}_at_M{i}", f"throw {l} - {t} at M{i} {m['name']} ({d}; not a "
-                                                              "throwing weapon, so it hits less often)")
+                                                              "throwing weapon, so it hits less often" + (
+                                                                  " and does little damage" if self.rev >= 15 else "")
+                                                              + ")")
         launcher = next((t for _, oc, t in inv if "weapon in hand" in t and re.search(r"\b(bow|crossbow|sling)\b", t)), None)
         if launcher and any("(in quiver" in t for _, _, t in inv):
             for i, m, d in in_line:
@@ -1305,7 +1371,7 @@ class H3:
                                         "back what you don't want)")
             if any(re.search(r"\b(large box|chest|ice box)\b", t) for t in self.here):
                 acts["loot"] = "open the box or chest here and see what is inside"
-        worn_slots = {armor_slot(t) for _, oc, t in inv if oc == nh.ARMOR_CLASS and "(being worn)" in t}
+        worn_slots = {armor_slot(t, self.rev) for _, oc, t in inv if oc == nh.ARMOR_CLASS and "(being worn)" in t}
         worn_ring = (lambda t: RING_WORN.search(t) is not None) if self.rev >= 7 else (lambda t: " hand)" in t)
         rings_on = sum(1 for _, oc, t in inv if oc == nh.RING_CLASS and worn_ring(t))
         amulet_on = any(oc == nh.AMULET_CLASS and "(being worn)" in t for _, oc, t in inv)
@@ -1320,7 +1386,7 @@ class H3:
                 if "(being worn)" in t:
                     if not cursed:
                         acts[f"take_off_{l}"] = f"take off {l} - {t}"
-                elif armor_slot(t) not in worn_slots and not cursed:
+                elif armor_slot(t, self.rev) not in worn_slots and not cursed:
                     acts[f"wear_{l}"] = f"wear {l} - {t}"
             if oc == nh.RING_CLASS:
                 if worn_ring(t):
@@ -1349,7 +1415,10 @@ class H3:
                 oc == nh.ARMOR_CLASS or (oc == nh.WEAPON_CLASS and not MISSILE.search(t))
                 or re.search(r"\b(large box|chest|ice box|iron ball|heavy iron ball|boulder|statue)\b", t)
                 or (self.rev >= 7 and oc == nh.GEM_CLASS and re.search(r"\brocks?\b", t)))
-            if (spare or int(bl[22]) >= 1 or under == 27) and l != "$" and "(being worn)" not in t and "weapon in hand" not in t \
+            if self.rev >= 15 and stone and re.search(r"\b(gray stone|loadstone)", t) and "uncursed" not in t:
+                self.why.append(f"drop_{l}: it is (probably) a cursed loadstone - it can't be dropped until uncursed "
+                                "(a safe prayer, holy water or a scroll of remove curse)")
+            elif (spare or int(bl[22]) >= 1 or under == 27) and l != "$" and "(being worn)" not in t and "weapon in hand" not in t \
                     and " hand)" not in t:
                 acts[f"drop_{l}"] = f"drop {l} - {t}" + (" (on the altar: shows whether it is cursed)" if under == 27 else "")
             if self.rev >= 12 and "unpaid" in t and "(being worn)" not in t and "weapon in hand" not in t \
@@ -1407,6 +1476,14 @@ class H3:
         if self.rev >= 7 and self.engulfer(obs):  # inside a monster: fight it, or an emergency
             acts = {k: v for k, v in acts.items() if re.match(r"(fight_|pray$|quaff_|zap_\w_at_|read_|apply_|eat_)", k)}
             acts["search_here"] = "wait 5 turns inside it (it usually lets you go after a while)"
+        if self.rev >= 15 and int(bl[22]) >= 5:
+            gone = [k for k in acts if re.match(r"(move_|run_|goto_|explore|descend$|search_hidden$|kick_door$|"
+                                                r"approach_|fight_|flee|go_(down|up)_stairs|throw_|fire_|unlock_)", k)]
+            for k in gone:
+                del acts[k]
+            if gone:
+                self.why.append("walking, fighting and throwing: you are OVERLOADED and can't move or attack - drop "
+                                "things first (or pray if what holds you down can't be dropped)")
         if self.rev >= 7 and self.poly:
             drop = r"(wield|wear|take_off|put_on|remove)_" + (r"|apply_|engrave" if self.nohands() else "")
             acts = {k: v for k, v in acts.items() if not re.match(drop, k)}
@@ -1664,6 +1741,8 @@ class H3:
                     break
             ok, msgs = self.settle()
             return " | ".join(msgs) or "(done)", None
+        if action.startswith("engrave_test_") and self.rev >= 15:
+            return self.engrave_test(action[len("engrave_test_"):]), None
         if action == "pick_up_food":
             return self.pick_up_food(), None
         m = re.fullmatch(r"pick_up_(\d)", action)
@@ -1899,10 +1978,17 @@ class H3:
                 if self.rev < 14 or "Do what with" in A.screen_text(game.obs):
                     game.press("\r")  # rev 14: the menu takes one choice and closes by itself
             elif "Take out what type" in screen and (find(r"Auto-select every item") or find(r"All types")):
-                game.press(find(r"Auto-select every item") or find(r"All types"))
+                if self.rev >= 15 and find(r"All types"):
+                    game.press(find(r"All types"))  # rev 15: see the items, so gray stones can be left
+                else:
+                    game.press(find(r"Auto-select every item") or find(r"All types"))
                 game.press("\r")
             elif "Take out what" in screen and entries:
                 for l, t in entries:
+                    if self.rev >= 15 and re.search(r"\b(gray stones?|loadstone)\b", t):
+                        msgs.append(f"(left in the box: {t} - a gray stone may be a LOADSTONE, which can't be "
+                                    "dropped once picked up)")
+                        continue
                     game.press(l)
                 game.press(">" if re.search(r"\((\d+) of (?!\1)\d+\)", screen) else "\r")
             elif re.search(r"\[[a-zA-Z :]*q?\]", top) and "Do what" in top:
@@ -2363,6 +2449,32 @@ class H3:
                 break
         return f"(fled {steps} step(s)) " + " | ".join(msgs[-5:])
 
+    def engrave_test(self, letter):
+        """Rev 15: engrave with an unknown wand and report what the game said (the engrave-ID trick)."""
+        game, msgs = self.game, []
+        game.press("E")
+        for _ in range(12):
+            screen = A.screen_text(game.obs)
+            top = screen.splitlines()[0]
+            if "write with" in top:
+                game.press(letter)
+            elif "add to the current engraving" in top:
+                game.press("n")
+            elif "--More--" in screen:
+                msgs.append(top.replace("--More--", "").strip())
+                game.press("\r")
+            elif re.search(r"What do you want to \w+.* here\?", top):
+                game.press("x")
+                game.press("\r")
+            elif re.match(r"Do you want to|Call (a|an|the) ", top) or re.search(r"\[[yn]", top):
+                game.press("\x1b")
+            else:
+                break
+        ok, m = self.settle()
+        self._looked = None
+        out = " | ".join(t for t in msgs + m if t) or "(no message: a wand that does nothing visible when engraved)"
+        return out
+
     def engrave_elbereth(self):
         game = self.game
         game.press("E")
@@ -2483,6 +2595,10 @@ class H3:
                 self.held = False
             if re.search(r"You feel quick|You speed up", joined):
                 self.fast = True
+            if self.rev >= 15 and re.search(r"For some reason, you cannot drop|You cannot drop .*stone", joined):
+                self.stuck_stone = True  # rev 15: a cursed loadstone
+            if self.rev >= 15 and re.search(r"like someone is helping you|softly glows amber", joined):
+                self.stuck_stone = False  # uncursed
             if "You feel slow" in joined or "You slow down" in joined:
                 self.fast = False
             for name in re.findall(r"The ([a-z -]+?) seems to be moving slower", joined):
@@ -2578,7 +2694,9 @@ class H3:
         """Rev 5: squares where a remembered slow hostile may still stand (not shown on the map now)."""
         glyphs = self.game.obs["glyphs"]
         return {(xx, yy): name for (d, xx, yy), (name, _) in self.slow_mem.items()
-                if d == depth and not nh.glyph_is_monster(int(glyphs[yy, xx]))}
+                if d == depth and not nh.glyph_is_monster(int(glyphs[yy, xx])) and not (
+                    self.rev >= 15 and (self.corpses.get((d, xx, yy), (None, None))[1] == name
+                                        or name in self.corpse_hist.get((d, xx, yy), {})))}
 
     def passable_at(self, glyphs, x, y):
         """A.passable_at, plus (rev 11) a square you have stood on that the map now shows as blank rock: the Rogue

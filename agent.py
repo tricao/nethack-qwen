@@ -1307,6 +1307,8 @@ class Session:
                 stv = str(sv) if sv <= 18 else (f"18/{sv - 18:02d}" if sv < 118 else "18/**" if sv == 118 else str(sv - 100))
                 st += (f" | AC {int(bl[16])} | Str {stv} Dex {int(bl[4])} Con {int(bl[5])} | Pw {int(bl[14])}/"
                        f"{int(bl[15])} | Gold {int(bl[13])} | Score {int(bl[9])}")
+                if self.h3.rev >= 15 and int(bl[22]) >= 1:  # carrying capacity: 1 Burdened ... 5 Overloaded
+                    st += " | " + ["", "Burdened", "Stressed", "Strained", "Overtaxed", "Overloaded"][min(int(bl[22]), 5)]
             parts += [f"STATUS: {st}", f"FOOD: {food_text(obs, tracker)}",
                       f"DUNGEON MEMORY (kept up to date by the game):\n{self.h3.memory(obs)}", *h3_parts,
                       f"NAVIGATION:\n{self.h3.navigation(obs)}"]

@@ -1,6 +1,6 @@
 # Harness v3: action design
 
-Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 14, behind
+Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 15, behind
 `--harness 3` on `agent.py` and `play_cli.py`. Sections 3-9 describe the harness as built; section 12 lists the
 changes made during review, and section 13 how the build differs from the reviewed design and what is not built yet.
 
@@ -366,7 +366,7 @@ pets beyond swapping places. These can come later if games reach them.
 
 ## 13. Implementation status
 
-`harness3.py`, revision 14 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
+`harness3.py`, revision 15 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
 behind its revision, so older games replay exactly as they were played.
 
 | Revision | Change |
@@ -385,6 +385,7 @@ behind its revision, so older games replay exactly as they were played.
 | 12 | from `opus-g84` (Dlvl 9, score 1,620): `fight_` goes on to 35% HP only against level 1-3 monsters that use no items (a Woodland-elf took 47 HP to 14 in one action); unpaid items can be given back (`drop_`) in a shop, `pick_up_all` in a shop warns that everything must be paid for, and shop items in view say "for sale"; "orange spellbook" and "orange potion" are not food; `rest_full` on Elbereth is withheld with a monster that shoots or throws in a straight line; a blue jelly is shown as safe to melee for a cold-resistant character and its chill doesn't stop `fight_`; a `move_` that took game time (climbing out of a pit) is never hidden as "did nothing"; more ways of falling into a pit are noticed; `explore_N` says it follows the corridor on; a misspelled Elbereth says why it wasn't retried |
 | 13 | the rest of `opus-g84`'s list: `pick_up_<n>` takes one item from a pile; `force_box` (#force with the wielded weapon, warning that a plain blade can break) opens a locked box when you have no key; `pay` redraws the screen so the unpaid tags stay right; a missile that missed is remembered under its target; a walk blocked by a slow monster last seen on the way says so; remembered corpses keep a current age, and a later kill on a corpse's square no longer erases the older corpse's record |
 | 14 | from `opus-g85` (Dlvl 12, score 7,847): `loot` no longer submits the take-out menu empty (the "Do what with" menu closes on one key); `pay` answers its own "Itemized billing?"; amnesia clears the harness's map memory too, and its "Who was that Maud person anyway?" is no longer taken for a question; traps found by searching are remembered (under items too) and a KNOWN TRAPS line lists those near; a walk waits up to 3 turns for a peaceful monster in the way; routes offered (descend, goto) respect boulders, and a walk blocked only by boulders says pushing them is the way; thrown missiles are remembered under the target hit or miss; a kill of an unseen monster dates its corpse; walks keep a square away from ochre jellies and gelatinous cubes; near death (HP 1/7 or less) `pray` is offered 300+ turns after the last prayer, marked as a gamble; spare weapons can be thrown at monsters you must not melee; "You see here" from squares already passed is marked as such; floor items must read "a ...", "the ..." or a number (no game messages); `donate` to an adjacent temple priest (400 gold per level: protection); "strange object" warns of mimics; the chickatrice tag says melee with a weapon is safe; an unreachable exploration target is retried after 40 moves or when it changes; a breath attack gets a warning about straight lines; a chosen `pick_up_<n>` accepts a heavy load |
+| 15 | from `opus-g86` (Dlvl 7): `pray` gives the real odds from NetHack's prayer timeout (about 6 in 10 at 300 turns since the last prayer, 9 in 10 after 550) and says a failed prayer leaves you helpless for 3 turns, replacing two contradicting texts; `engrave_elbereth` says about 1 dust engraving in 4 is misspelled, and NOT OFFERED NOW explains doorways and stairs; `loot` leaves gray stones (possible loadstones) in the box; STATUS shows Burdened to Overloaded and monster speeds note your load; Overloaded withholds walking, fighting and throwing; a stone that could not be dropped is no longer offered for dropping, and a safe prayer is offered to uncurse it; werecreatures carry a LYCANTHROPY tag; rests stop when you change form; a slow monster that was killed no longer blocks walks; unidentified cloaks and helmets can be worn; `engrave_test_<l>` engraves with an unknown wand to identify it; a walk stops for food on a square only once |
 
 ### Differences from the reviewed design
 

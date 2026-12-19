@@ -360,3 +360,32 @@ it hid the one spot next to a hidden door and left the player searching level 1 
 
 Not fixed: an eating interruption leaves a partly eaten ration (1, game behaviour); a corridor square under you not drawn
 (3); pushing a boulder one square per action (3); attacking an invisible monster (4); a route past a known dragon (8).
+
+## opus-g86 (revision 14)
+
+A lawful human Valkyrie on seed 86, 5 legs (reports in `runs/opus-g86-leg<N>-report.txt`). 352 moves, 3,200 turns,
+Dlvl 7, score 1,235. Looting a large box on Dlvl 6 took a cursed loadstone; a wererat on Dlvl 7 gave it lycanthropy
+twice (cured once by prayer). Overloaded in rat form it could neither move nor fight; at 5 HP it prayed 304 turns after
+its last prayer, which failed (about a 4-in-10 chance), and a rothe and a giant rat killed it while it prayed.
+
+| Problem (legs) | Revision 15 |
+|---|---|
+| `pray` said both "works more often than not" and "will PROBABLY FAIL"; nothing said a failed prayer leaves you helpless (5, the death) | one text with the odds (from NetHack's prayer timeout) and the 3 helpless turns |
+| `loot` took everything, including a loadstone (3) | gray stones are left in the box, with a warning (replayed: the rest was taken) |
+| Burdened/Overloaded never shown; speed shown as 12 while Burdened (3, 4) | STATUS shows the load; monster speeds note it |
+| Overloaded in rat form: fight, flee, explore, goto all offered but impossible (4, 5) | withheld, with the reason |
+| `drop_u` offered every move for the cursed loadstone (4) | withheld after "you cannot drop" (replayed), with the reason |
+| `pray` not offered to fix the loadstone, a minor trouble (3) | offered when prayer is safe (replayed) |
+| Wererat tagged only POISONOUS (4) | LYCANTHROPY tag |
+| `rest_full` went on through the change into a rat (4) | rests stop when you change form |
+| `goto_I1` to a lichen corpse refused: "a lichen may still stand there unseen" (1) | a killed slow monster is forgotten |
+| No `wear_i` for an ornamental cope (an unidentified cloak) (1) | unidentified cloaks and helmets get their slot |
+| No way to engrave-test an unknown wand (3) | `engrave_test_<l>` (tested on `opus-g84`'s wand: "wand of digging") |
+| Walks stopped every time at the same pancake (3) | once per square |
+| Elbereth misspelled three times running, with no reason given (5); not offered on a doorway, without a reason (5) | the description gives the odds (8 letters, 1 in 25 each); NOT OFFERED NOW explains doorways |
+| Thrown spare weapons: no word that they do little damage (2) | said |
+
+Not fixed: `search_hidden` choosing walls far from the unexplored area (2, the same ranking problem as before); no
+action to walk to a chosen square; `kick_door` walking to a far side of the door (2); `explore_1` leading away from a
+downstairs just found (2); rests stopped every few turns by a wererat in @ form, which ignores Elbereth (4, correct but
+costly); a failed boulder push hiding `move_` (1).
