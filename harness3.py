@@ -22,7 +22,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 10  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 11  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -76,6 +76,11 @@ HARNESS3_REV = 10  # 2: flee stops when hit; Weak or worse with prayer safe offe
 #                      unlock boxes and doors; flee not offered against monsters that can't move; stale unseen-
 #                      monster marks ignored; your intrinsic speed and slowed monsters shown; an engulfer shown as
 #                      around you; the Excalibur dip ignores far sleeping monsters
+#                  11: walking only picks up gold; squares you have stood on count as floor when the map forgets
+#                      them (the Rogue level, amnesia); a slow monster creeping up next to you stops a rest; kick_door
+#                      for any known locked door; a second kill on a corpse pile dates the corpse on top; eating any
+#                      corpse with monsters near warns of the 1-in-7 rotten-food chance; Luck shown in DUNGEON MEMORY;
+#                      STATUS carries AC, Pw, gold and the score instead of the map's two bottom lines (which lag)
 
 M1_POIS, M1_ACID, M1_NOHANDS = 0x10000000, 0x8000000, 0x2000
 TOUCH_STONES = {"cockatrice", "chickatrice"}  # rev 7: walks keep a square away from these where they can
@@ -170,7 +175,9 @@ class Watch:
         self.h3, self.hp_drop = h3, hp_drop
         bl = h3.game.obs["blstats"]
         self.hp, self.hunger, self.cond, self.depth = int(bl[10]), int(bl[21]), int(bl[25]), int(bl[12])
-        self.hostiles = Counter(m["name"] for m in h3.scan_monsters(h3.game.obs) if m["status"] == "hostile")
+        mons = h3.scan_monsters(h3.game.obs)
+        self.hostiles = Counter(m["name"] for m in mons if m["status"] == "hostile")
+        self.slow0 = {(m["x"], m["y"]) for m in mons if m["p"] is not None and m["p"].mmove < SLOW}
 
     def check(self, msgs):
         """Why to stop now, or None."""
@@ -188,6 +195,9 @@ class Watch:
         if any(m["dist"] == 1 and m["status"] in ("hostile", "unknown")
                and not (self.h3.rev >= 3 and m["p"] is not None and m["p"].mmove < SLOW) for m in now):
             return "a monster is next to you"
+        if self.h3.rev >= 11 and any(m["dist"] == 1 and m["status"] in ("hostile", "unknown") and m["p"] is not None
+                                     and 0 < m["p"].mmove < SLOW and (m["x"], m["y"]) not in self.slow0 for m in now):
+            return "a slow monster crept up next to you"  # rev 11: it moved there itself (you didn't walk past it)
         counts = Counter(m["name"] for m in now if m["status"] == "hostile")
         new = [n for n, c in counts.items() if c > self.hostiles.get(n, 0)]
         if new and self.h3.rev >= 9:
@@ -506,6 +516,9 @@ class H3:
             if int(bl[10]) * 5 < int(bl[11]) * 4:
                 return False, "poisonous and HP below 80%"
             note.append("poisonous: may lose Str")
+        if self.rev >= 11 and name not in ("lichen", "lizard") and self.hostiles_within(obs, 6):
+            note.append("any corpse, even fresh, has a 1 in 7 chance of rotten-food effects such as passing out: "
+                        "monsters are near")
         return True, ", ".join(note)
 
     def player_race(self, obs):
@@ -543,7 +556,12 @@ class H3:
                 g = int(obs["glyphs"][yy, xx])
                 if nh.glyph_is_body(g):
                     cname = nh.permonst(g - nh.GLYPH_BODY_OFF).mname
-                    if cname == name and self.corpses.get((depth, xx, yy), (None, None))[1] != cname:
+                    if cname == name and (self.corpses.get((depth, xx, yy), (None, None))[1] != cname or (
+                            self.rev >= 11 and self.corpses[(depth, xx, yy)][0] != turn
+                            and len(self.corpses[(depth, xx, yy)]) == 2)):
+                        if self.rev >= 11 and self.corpses.get((depth, xx, yy), (None, None))[1] == cname:
+                            self.corpses[(depth, xx, yy)] = (turn, cname)  # rev 11: the newest lies on top, eaten first
+                            continue
                         # rev 7: a corpse of its kind was already lying there: which one you'd eat is unknown
                         mixed = self.rev >= 7 and f"{cname} corpse" in self.obj_mem.get((depth, xx, yy), "")
                         self.corpses[(depth, xx, yy)] = (turn, cname, True) if mixed else (turn, cname)
@@ -623,7 +641,7 @@ class H3:
             obs = self.game.obs
         else:
             self.here, self.engraving = [], ""
-        dist, _ = A.bfs(obs["glyphs"], (x, y))
+        dist, _ = self.bfs(obs["glyphs"], (x, y))
         if self.rev >= 9:
             if self.last_pos != (depth, x, y):
                 self.in_pit = self.in_pit and self.last_pos is None
@@ -854,6 +872,9 @@ class H3:
             lines.append(f"  Prayer: last prayed {turn - last} turns ago - it should work again in real trouble.")
         if turn < self.luck_bad_until:
             lines.append("  Luck may be bad (you did something unlucky): prayer is unreliable.")
+        elif self.rev >= 11:
+            lines.append("  Luck: nothing seen that changed it (it starts at 0; killing peacefuls, breaking a mirror "
+                         "or praying too soon lowers it, and bad Luck makes you miss more).")
         return "\n".join(lines)
 
     def navigation(self, obs):
@@ -872,7 +893,7 @@ class H3:
         elif stairs:
             lines.append(f"Downstairs known: {A.offset_text(stairs[0] - x, stairs[1] - y)}."
                          + (" No known way there yet: explore toward them." if self.rev >= 3
-                            and stairs not in A.bfs(obs["glyphs"], (x, y))[0] else ""))
+                            and stairs not in self.bfs(obs["glyphs"], (x, y))[0] else ""))
         else:
             lines.append("Downstairs not found yet on this level.")
         targets = self.targets_now if self.rev >= 3 else A.exploration_targets(obs, tracker)
@@ -1099,6 +1120,11 @@ class H3:
             acts["search_hidden"] = ("walk to the most promising spot for a hidden passage not searched yet and "
                                      "search there 15 turns")
         locked = [t for t in targets if "LOCKED" in t[3]]
+        if self.rev >= 11:  # every known locked door you can stand next to, not only those listed as exits
+            locked = [(0, xx, yy, "LOCKED door") for d, xx, yy in self.locked
+                      if d == depth and A.cmap_at(glyphs, xx, yy) in A.CLOSED_DOORS
+                      and any(self.passable_at(glyphs, xx + ddx, yy + ddy) and (xx + ddx, yy + ddy) in dist
+                              for ddx, ddy in ((0, 1), (0, -1), (1, 0), (-1, 0)))]
         if self.rev >= 7:
             locked = [t for t in locked if not self.kick_unsafe(depth, t[1], t[2])]
             shop_ok = True
@@ -1140,6 +1166,12 @@ class H3:
                 m = re.search(r"(?:\b(?:an?|\d+) )?(?:partly eaten )?(.+?) corpses?$", t)
                 if m:
                     ok, note = self.corpse_ok(obs, m.group(1), self.corpse_age(depth, x, y, m.group(1)))
+                    if ok and self.rev >= 11 and hunger < 3 and any(
+                            m2["dist"] == 1 and m2["status"] in ("hostile", "unknown")
+                            and not (m2["p"] is not None and m2["p"].mmove == 0) for _, m2 in hostile):
+                        self.why.append("eat_corpse_here: not with a hostile next to you (every hit interrupts the "
+                                        "meal); deal with it first, unless you are Weak")
+                        break
                     if ok:
                         acts["eat_corpse_here"] = f"eat the {m.group(1)} corpse on this square" + (f" ({note})" if note else "")
                         break
@@ -1292,8 +1324,8 @@ class H3:
             self.why.append("zap down: not while standing on stairs, an altar or a fountain")
         if self.heavy_squeeze:
             for d, (dx, dy, _) in A.DIRS.items():
-                if dx and dy and f"move_{d}" in acts and not A.passable_at(glyphs, x + dx, y) \
-                        and not A.passable_at(glyphs, x, y + dy):
+                if dx and dy and f"move_{d}" in acts and not self.passable_at(glyphs, x + dx, y) \
+                        and not self.passable_at(glyphs, x, y + dy):
                     del acts[f"move_{d}"]  # too tight for what you carry
         if self.in_pit:
             for k in drop(r"^(goto_|explore_|descend$|search_hidden$|kick_door$|approach_)"):
@@ -1813,7 +1845,7 @@ class H3:
         x, y = int(bl[0]), int(bl[1])
         sx, sy = (tx > x) - (tx < x), (ty > y) - (ty < y)
         for dx, dy in ((sx, 0), (0, sy)):
-            if (dx or dy) and A.passable_at(game.obs["glyphs"], x + dx, y + dy):
+            if (dx or dy) and self.passable_at(game.obs["glyphs"], x + dx, y + dy):
                 game.press(next(k for ddx, ddy, k in A.DIRS.values() if (ddx, ddy) == (dx, dy)))
                 return True
         return False
@@ -1827,12 +1859,12 @@ class H3:
         glyphs = obs["glyphs"]
         covered = [(k[1], k[2]) for k, v in tracker.searched.items() if k[0] == depth and v >= 30]
         done = lambda xx, yy: any(max(abs(xx - cx), abs(yy - cy)) <= 1 for cx, cy in covered)
-        dist, _ = A.bfs(glyphs, (x, y))
+        dist, _ = self.bfs(glyphs, (x, y))
         ends = []
         for (xx, yy), d in dist.items():
             if A.cmap_at(glyphs, xx, yy) not in A.CORRIDORS or tracker.searched.get((depth, xx, yy), 0) >= 30:
                 continue  # a search only finds what is next to you: a dead end counts only when searched from itself
-            nb = [(xx + dx, yy + dy) for dx, dy, _ in A.DIRS.values() if A.passable_at(glyphs, xx + dx, yy + dy)]
+            nb = [(xx + dx, yy + dy) for dx, dy, _ in A.DIRS.values() if self.passable_at(glyphs, xx + dx, yy + dy)]
             if len(nb) <= 1 or (len(nb) == 2 and max(abs(nb[0][0] - nb[1][0]), abs(nb[0][1] - nb[1][1])) == 1):
                 ends.append((d, xx, yy))
         out = [(xx, yy, "corridor dead end") for _, xx, yy in sorted(ends)]
@@ -2033,7 +2065,7 @@ class H3:
             mon = now
             if now["dist"] <= 1:
                 return "(next to it) " + " | ".join(msgs)
-            dist, parent = A.bfs(obs["glyphs"], (x, y))
+            dist, parent = self.bfs(obs["glyphs"], (x, y))
             goals = [(dist[(now["x"] + dx, now["y"] + dy)], (now["x"] + dx, now["y"] + dy))
                      for dx, dy, _ in A.DIRS.values() if (now["x"] + dx, now["y"] + dy) in dist]
             if not goals:
@@ -2077,7 +2109,7 @@ class H3:
             if up == (x, y):
                 msgs.append("(on the upstairs)")
                 break
-            up_dist = A.bfs(obs["glyphs"], up)[0] if up else {}
+            up_dist = self.bfs(obs["glyphs"], up)[0] if up else {}
 
             def threat_dist(p):
                 return min(max(abs(p[0] - m["x"]), abs(p[1] - m["y"])) for m in near)
@@ -2085,7 +2117,7 @@ class H3:
             best = None
             for d, (dx, dy, k) in A.DIRS.items():
                 p = (x + dx, y + dy)
-                if not A.passable_at(obs["glyphs"], *p):
+                if not self.passable_at(obs["glyphs"], *p):
                     continue
                 g = int(obs["glyphs"][p[1], p[0]])
                 if nh.glyph_is_monster(g) or nh.glyph_is_invisible(g):
@@ -2309,6 +2341,35 @@ class H3:
         return {(xx, yy): name for (d, xx, yy), (name, _) in self.slow_mem.items()
                 if d == depth and not nh.glyph_is_monster(int(glyphs[yy, xx]))}
 
+    def passable_at(self, glyphs, x, y):
+        """A.passable_at, plus (rev 11) a square you have stood on that the map now shows as blank rock: the Rogue
+        level and amnesia forget floor you walked."""
+        if A.passable_at(glyphs, x, y):
+            return True
+        return (self.rev >= 11 and A.cmap_at(glyphs, x, y) == 0
+                and (x, y) in self.tracker.visited.get(int(self.game.obs["blstats"][12]), ()))
+
+    def bfs(self, glyphs, start):
+        """A.bfs over self.passable_at (identical before rev 11)."""
+        if self.rev < 11:
+            return A.bfs(glyphs, start)
+        from collections import deque
+        dist, parent = {start: 0}, {start: None}
+        q = deque([start])
+        while q:
+            cx, cy = q.popleft()
+            for dx, dy, _ in A.DIRS.values():
+                nx, ny = cx + dx, cy + dy
+                if (nx, ny) in dist or not self.passable_at(glyphs, nx, ny):
+                    continue
+                if dx and dy and (A.cmap_at(glyphs, nx, ny) in A.OPEN_DOORS | A.CLOSED_DOORS
+                                  or A.cmap_at(glyphs, cx, cy) in A.OPEN_DOORS):
+                    continue
+                dist[(nx, ny)] = dist[(cx, cy)] + 1
+                parent[(nx, ny)] = (cx, cy)
+                q.append((nx, ny))
+        return dist, parent
+
     def free_dist(self):
         """Rev 5: walking distances over the known map without passing a monster (or a remembered slow one)."""
         from collections import deque
@@ -2325,7 +2386,7 @@ class H3:
             cdoor = self.blocks_diag(glyphs, depth, cx, cy)
             for dx, dy, _ in A.DIRS.values():
                 nx, ny = cx + dx, cy + dy
-                if (nx, ny) in dist or not (0 <= nx < W and 0 <= ny < H) or not A.passable_at(glyphs, nx, ny):
+                if (nx, ny) in dist or not (0 <= nx < W and 0 <= ny < H) or not self.passable_at(glyphs, nx, ny):
                     continue
                 if dx and dy and (cdoor or self.blocks_diag(glyphs, depth, nx, ny)):
                     continue
@@ -2368,12 +2429,12 @@ class H3:
             cdoor = self.blocks_diag(glyphs, depth, cx, cy)
             for dx, dy, _ in A.DIRS.values():
                 nx, ny = cx + dx, cy + dy
-                if (nx, ny) in parent or not (0 <= nx < W and 0 <= ny < H) or not A.passable_at(glyphs, nx, ny):
+                if (nx, ny) in parent or not (0 <= nx < W and 0 <= ny < H) or not self.passable_at(glyphs, nx, ny):
                     continue
                 if dx and dy and (cdoor or self.blocks_diag(glyphs, depth, nx, ny)):
                     continue
-                if (dx and dy and self.heavy_squeeze and not A.passable_at(glyphs, cx + dx, cy)
-                        and not A.passable_at(glyphs, cx, cy + dy)):
+                if (dx and dy and self.heavy_squeeze and not self.passable_at(glyphs, cx + dx, cy)
+                        and not self.passable_at(glyphs, cx, cy + dy)):
                     continue  # rev 8: a gap too tight for your pack
                 goal = (nx, ny) in goals
                 if (depth, nx, ny) in self.trap_mem and not traps and not goal:
@@ -2504,7 +2565,7 @@ class H3:
         H, W = glyphs.shape
         visited = tracker.visited.get(depth, set())
         felt = {(vx + dx, vy + dy) for vx, vy in visited for dx in (-1, 0, 1) for dy in (-1, 0, 1)}
-        dist, _ = A.bfs(glyphs, (x, y))
+        dist, _ = self.bfs(glyphs, (x, y))
         filtered = False
         if self.rev >= 5 and not _full:  # targets you can reach without passing a monster first; the rest only if none
             free = self.free_dist()
@@ -2686,12 +2747,12 @@ class H3:
         bl = obs["blstats"]
         x, y, depth = int(bl[0]), int(bl[1]), int(bl[12])
         glyphs = obs["glyphs"]
-        dist, _ = A.bfs(glyphs, (x, y))
+        dist, _ = self.bfs(glyphs, (x, y))
         orth = ((0, 1), (0, -1), (1, 0), (-1, 0))
         scored = []
         for (xx, yy), d in dist.items():
             if A.cmap_at(glyphs, xx, yy) in A.CORRIDORS and sum(
-                    A.passable_at(glyphs, xx + dx, yy + dy) for dx, dy in orth) <= 1:
+                    self.passable_at(glyphs, xx + dx, yy + dy) for dx, dy in orth) <= 1:
                 done = tracker.searched.get((depth, xx, yy), 0)
                 if done < 30:
                     scored.append((d - 40 + (25 if done >= 15 else 0), xx, yy, "corridor dead end"))
@@ -2807,7 +2868,7 @@ class H3:
         goals = {}
         for tx, ty in doors:
             for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0)):
-                if A.passable_at(obs["glyphs"], tx + dx, ty + dy) and A.cmap_at(obs["glyphs"], tx + dx, ty + dy) \
+                if self.passable_at(obs["glyphs"], tx + dx, ty + dy) and A.cmap_at(obs["glyphs"], tx + dx, ty + dy) \
                         not in A.CLOSED_DOORS:
                     goals[(tx + dx, ty + dy)] = (tx, ty)
         if not goals:

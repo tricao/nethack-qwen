@@ -1119,7 +1119,7 @@ def ask_model(model, messages, allowed, think, timeout=300):
 
 
 class Game:
-    def __init__(self, seed, full_prompts=True, role=None, race=None, align=None):
+    def __init__(self, seed, full_prompts=True, role=None, race=None, align=None, gold_only_pickup=False):
         # role: a NetHack role such as "val" (Valkyrie); race and align (e.g. "hum", "law") fix those too, else they
         # stay random. No role keeps the old behaviour, where the seed picks the whole character.
         character = "-".join(p for p in (role, race, align) if p) if role else "@"
@@ -1127,8 +1127,12 @@ class Game:
         # live question from one left on the screen after it was answered); the game itself is unchanged.
         keys = ("glyphs", "chars", "colors", "specials", "blstats", "message", "inv_glyphs", "inv_letters",
                 "inv_oclasses", "inv_strs", "screen_descriptions", "tty_chars", "tty_colors", "tty_cursor", "misc")
+        # gold_only_pickup (harness 3 rev 11): walking over scrolls, potions and wands no longer picks them up
+        # unasked (a dropped empty wand came back); gold still is. Older games keep NLE's options, so they replay.
+        extra = {"options": tuple(o if not o.startswith("pickup_types:") else "pickup_types:$"
+                                  for o in nh.NETHACKOPTIONS)} if gold_only_pickup else {}
         self.env = gym.make("NetHackScore-v0", actions=nh.ACTIONS, character=character, max_episode_steps=100_000,
-                            observation_keys=keys)
+                            observation_keys=keys, **extra)
         # gym.make keeps max_episode_steps for its own TimeLimit wrapper, so NLE kept its default of 5000
         # keypresses and force-quit long games. Lift NLE's own limit: only death (or the player) ends a game.
         self.env.unwrapped._max_episode_steps = 10**9
@@ -1177,7 +1181,12 @@ class Session:
 
     def __init__(self, seed=None, basic=False, history_len=8, full_prompts=True, role=None, harness=1,
                  harness_rev=HARNESS_REV, harness_rev_from=None, race=None, align=None, harness3_rev=None):
-        self.game = Game(seed, full_prompts, role, race, align)
+        if harness >= 3:
+            from harness3 import HARNESS3_REV as _H3REV
+            gold_only = (harness3_rev or _H3REV) >= 11
+        else:
+            gold_only = False
+        self.game = Game(seed, full_prompts, role, race, align, gold_only_pickup=gold_only)
         self.tracker = Tracker()
         self.tracker.harness2 = harness >= 2
         self._rev, self._rev_from = harness_rev, {int(k): v for k, v in (harness_rev_from or {}).items()}
@@ -1283,11 +1292,22 @@ class Session:
 
         recent = "\n".join(f"  {h['action']} -> {h['message'] or '(no message)'}"
                            for h in self.history[-self.history_len:])
-        parts = [f"SCREEN:\n{screen}"]
+        shown = screen
+        if self.h3 and self.h3.rev >= 11 and mode == "normal":
+            # rev 11: the map's two bottom lines can lag a turn behind and cut the score off: STATUS has them all
+            shown = "\n".join(screen.splitlines()[:-2])
+        parts = [f"SCREEN:\n{shown}"]
         if self.basic:
             parts.append(f"WHAT IS NEXT TO YOU (@):\n{surroundings(obs)}")
         elif mode == "normal" and self.h3:
-            parts += [f"STATUS: {status_text(obs)}", f"FOOD: {food_text(obs, tracker)}",
+            st = status_text(obs)
+            if self.h3.rev >= 11:
+                bl = obs["blstats"]
+                sv = int(bl[3])  # NetHack's encoding: 18/xx is 18+xx, 19 and up is 100+n
+                stv = str(sv) if sv <= 18 else (f"18/{sv - 18:02d}" if sv < 118 else "18/**" if sv == 118 else str(sv - 100))
+                st += (f" | AC {int(bl[16])} | Str {stv} Dex {int(bl[4])} Con {int(bl[5])} | Pw {int(bl[14])}/"
+                       f"{int(bl[15])} | Gold {int(bl[13])} | Score {int(bl[9])}")
+            parts += [f"STATUS: {st}", f"FOOD: {food_text(obs, tracker)}",
                       f"DUNGEON MEMORY (kept up to date by the game):\n{self.h3.memory(obs)}", *h3_parts,
                       f"NAVIGATION:\n{self.h3.navigation(obs)}"]
         elif mode == "normal":

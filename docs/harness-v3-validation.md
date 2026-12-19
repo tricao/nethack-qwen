@@ -273,6 +273,19 @@ and drowned. Medusa was not reached, so revision 9's Medusa rules were not teste
 | Excalibur dip blocked by a nymph asleep 16 squares away; unclear gate (11) | far still monsters ignored; reason given |
 | "The door resists!" unexplained (6, 7, 18) | explained |
 
-Not fixed: corpse ages after crowded fights (a "fresh" corpse rotten), rest not stopping when a slow monster creeps
-up and bites, kick_door not offered next to a locked door, the Rogue level's stairs drawn as '%', Luck not shown,
-autopickup during walks, the score cut off on the status line, and a one-turn lag between the two HP displays.
+Revision 11 took the rest of the list:
+
+| Problem (legs) | Revision 11 |
+|---|---|
+| Walks picked up potions unasked (12, 2) | only gold is picked up automatically |
+| Rogue level: `goto_upstairs` withheld (17) - the level forgets floor once you leave a room, so no route existed | squares you have stood on count as floor (replayed: offered at moves 1290-1315, where rev 9 withheld it) |
+| Rest didn't stop when a rock piercer crept up and bit (3) | a slow monster that moves next to you stops rests and searches |
+| `kick_door` missing next to a locked door (16) | offered for any known locked door you can reach |
+| A just-killed orc's corpse dated "24 turns ago" (18) | the newest corpse on a pile is dated by the new kill |
+| "Fresh" corpses that turned out rotten (7, 8, 20) | not a harness error: NetHack gives any corpse a 1-in-7 rotten-food chance; the eat action warns when monsters are near |
+| Luck never shown (4) | a Luck line in DUNGEON MEMORY |
+| Score cut off, HP one turn out of step between the two displays (16, 21) | the map's bottom lines dropped; STATUS has the fields |
+| (found while testing) corpse eating offered with a hostile next to you: the scripted player was interrupted 10 times | withheld unless Weak |
+
+Still not fixed: the corpse age differing by a few turns between ITEMS and ON THIS SQUARE (8), and an ettin corpse
+turning "age unknown" when stood on (20).
