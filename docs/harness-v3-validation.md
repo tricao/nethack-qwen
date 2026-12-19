@@ -247,3 +247,32 @@ Not fixed: exploration that moves one square at a time in corridors and dark roo
 squares, mimics sensed while blind, the identify menu's second page, reading teleportation on the Castle, food counted
 by item kind, and a dollar sign in a note being refused by Claude Code's command check (the leg template now says to
 avoid it).
+
+## opus-g83 (revision 9)
+
+A lawful human Valkyrie on seed 83, 21 legs by `runs/relay_loop.sh` (reports in `runs/opus-g83-leg<N>-report.txt`).
+1,646 moves, 9,560 turns, Dlvl 23, score 21,709; Excalibur on the third dip. It died on Dlvl 23 holding an Elbereth
+square among snakes and multiplying gremlins: blinded by a cobra, grabbed by a python next to water, it waited a turn
+and drowned. Medusa was not reached, so revision 9's Medusa rules were not tested.
+
+| Problem (legs) | Revision 10 |
+|---|---|
+| Resting on Elbereth stopped for the same returning monsters (5-12, 21): revision 9 fixed only resting off Elbereth | same 30-move rule on Elbereth |
+| Melee offered at a yellow light, ochre jelly, gelatinous cube despite their warnings (8, 10, 13, 14) | withheld |
+| Elbereth retried automatically with monsters adjacent, up to 20 HP per action; inconsistent (6, 8, 10, 20) | retried only with nothing adjacent |
+| Held by a python next to water: no warning (21, the death) | HELD line, drowning warning |
+| Blind: scrolls offered, messages shown as items, no engraving status, "hidden passages" (9, 11, 12, 14, 21) | fixed |
+| "Has not moved" on monsters attacking you (12, 18) | only a lone monster not next to you |
+| Explore moved about one square per action in corridors and dark rooms (1, 2, 13, 15-19) | explore_N follows on; explore_auto counts short hops less |
+| Walked onto a just-found trap; a level teleporter as a target (14, 19) | traps never targets |
+| No way to use a key on a locked box or door (1, 6, 15) | unlock_box, unlock_door_<dir> |
+| flee offered against a green mold (1) | not against monsters that can't move |
+| Stale unseen-monster marks blocked rest and explore (9, 20) | ignored after 5 quiet moves |
+| Speed shown as "you 12" after intrinsic speed; slowed monsters at full speed (11, 18-20) | shown |
+| Engulfer shown as "1 east" (12, 13) | "all around you" |
+| Excalibur dip blocked by a nymph asleep 16 squares away; unclear gate (11) | far still monsters ignored; reason given |
+| "The door resists!" unexplained (6, 7, 18) | explained |
+
+Not fixed: corpse ages after crowded fights (a "fresh" corpse rotten), rest not stopping when a slow monster creeps
+up and bites, kick_door not offered next to a locked door, the Rogue level's stairs drawn as '%', Luck not shown,
+autopickup during walks, the score cut off on the status line, and a one-turn lag between the two HP displays.
