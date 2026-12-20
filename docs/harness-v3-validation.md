@@ -470,3 +470,48 @@ a fight (6); `explore_auto` ending where it started and a locked door it doesn't
 several monsters of a kind (8, they are tracked by name); rests on Elbereth ending each time a fleeing monster smudges
 it (8); a fleeing monster's messages while it is out of view (8); ENGRAVING HERE one move late after an attack that
 took no game turn (9); a stray ")" at the top left of the map after dipping (9).
+
+## opus-g89 (revision 17)
+
+A lawful human Valkyrie on seed 89, 16 legs (reports in `runs/opus-g89-leg<N>-report.txt`). 1,222 moves, 9,811 turns,
+Dlvl 29, score 55,944: the deepest and highest-scoring game so far. It spent 80 moves on Dlvl 1 chained to an iron
+ball (a scroll of punishment), got Excalibur on the 7th dip on Dlvl 5, found a cloak of displacement and plate mail,
+and went from Dlvl 9 to 28 in about 320 moves with a wand of digging, trap doors and the stairs. Dlvl 29 had a raised
+drawbridge and it found nothing to open it. At move 1,216 `explore_1` walked across a hole listed under KNOWN TRAPS;
+it fell to Dlvl 29 next to two xorns, an earth elemental and a minotaur, which took it from 94 HP to 24 in two rounds
+and killed it as it ran.
+
+Revision 17 in play: 7 dips with the odds shown and no snakes; `wait_long` used 6 times; the CROWDED line, way
+warnings and curse warnings appeared without complaints. Two of its additions misfired and are corrected below (the
+trap list showed traps recorded on the wrong level; a silent dip sometimes showed the raw prompt).
+
+| Problem (legs) | Revision 18 |
+|---|---|
+| `explore_1` crossed a listed hole and changed level (16, the death) | a walk's last resort was "any way, traps included": holes, trap doors, level teleporters and magic portals are now never crossed (replayed at move 1216: the exit beyond the hole is no longer offered) |
+| Gems on Dlvl 28 tagged "a TRAP went off on that square" after falling through a trap door on Dlvl 27 (11) | the trap was recorded where you landed: now on the square you fell from |
+| `fight_M1` stopped after one blow whenever an elf "thrusts" a sword (10, 13) | the stop pattern matched "rusts" inside "thrusts" (replayed at move 781: fights on to the kill) |
+| A zombie's corpse "fresh, died 0 turns ago", `eat_corpse_here` offered (3, 9) | zombie and mummy corpses are old (replayed at move 197) |
+| A pick-axe could only be wielded (3, 6, 7, 8, 9) | `dig_down` |
+| The camera asked for a direction by hand, two moves in an emergency (7, 11, 12, 16) | `apply_<l>_at_M<n>` |
+| `zap_O` (create monster) only with a monster in line; its result was the raw prompt (5) | `zap_<l>_here` for wands that need no direction; answered prompts are not results |
+| `zap_<l>_down` on stairs and a throne, wasting charges (9, 11, 12) | withheld on stairs known by position, thrones and sinks |
+| No melee against an adjacent yellow light, "meleeing it blinds you" (5, 11, 15) | wrong: it explodes only as its own attack. Melee is offered and the tag corrected |
+| "SOMETHING OUT OF SIGHT IS SHOOTING" after melee misses (10, 11, 13, 15, 16) | needs a missile message |
+| A bear trap: nothing in the view, walks said "could not get there" (2, 12, 15) | a line while it holds you; walks withheld with the reason |
+| A silent dip showed "Dip ... into the fountain? [yn] (n) y" (4) | the prompt is dropped (replayed at move 300) |
+| A gas spore killed by a dart stayed in RECENTLY SEEN with throws offered (4) | "You kill it!" clears it |
+| The engrave test called a wand of enlightenment "opening, locking, probing..." and left its pages open (1) | recognised, pages closed (replayed at move 27) |
+| `pick_up_1` to `_6` only, on piles of 7 and 16 (10, 13); the taken item still listed (8, 9, 10) | up to 12; the square is read again |
+| Incubus and succubus tagged only POISONOUS; umber hulk without its gaze; warg without damage (7, 14) | tagged |
+| `wear_U` offered under a cloak, then refused (6); `descend` vanished below 60% HP without a reason (3) | withheld with the reason; explained |
+| "Things that are here:" with no list (1, 13, 16) | dropped from walk results |
+
+Not fixed: a false upstairs on Dlvl 29 (13: `goto_upstairs` went to a square where "You can't go up here"; the real
+stairs were `goto_upstairs_2`; not yet traced); NAVIGATION listing `explore_1` with no such action (6, 13); explore
+following a corridor away from the room it just opened (6, 7, 9, 11); no warning or `wield` for the iron ball when
+punished (1, 2); no zap at yourself for a wand that might be opening (2); a corpse "age unknown" when a pet killed
+the monster or another stepped on it (1, 5, 11, 16); a fresh item covering another in ITEMS IN VIEW (3); nothing for
+levitation (10); the identify menu taking three moves (4, 12); a boulder pushed diagonally and then marked stuck (8,
+12); the blessed teleport scroll's question (11); wand d (teleportation, from what it did) still "unidentified" (14,
+15); no status in the LEG COMPLETE output (7, 14); ITEMS IN VIEW stopping at 8 (15).
+
