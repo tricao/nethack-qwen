@@ -286,6 +286,7 @@ class Tracker:
     """Remembers things across steps that a single screen doesn't show."""
 
     stairs2 = True  # keep Mines and main-dungeon levels of the same depth apart (older games turn it on later)
+    stairs3 = False  # harness 3 rev 16: forget every upstairs on a branch change; the first upstairs seen stay the main ones
     item2 = True  # remember an item under @ while standing still (older games turn it on later)
     safety = True  # hard safety rules (depth limit, healing prompt) and monster facts; off for the old setup
     harness2 = False  # bigger actions, more hard safety rules and a DUNGEON MEMORY section (--harness 2)
@@ -330,6 +331,8 @@ class Tracker:
         if stale or (old is not None and old != branch):
             for d in (self.down_stairs, self.up_stairs, self.all_down, self.visited, self.level_steps, self.doors):
                 d.pop(depth, None)
+            if self.stairs3:
+                self.all_up.pop(depth, None)
             self.under_me = {k: v for k, v in self.under_me.items() if k[0] != depth}
             self.bad_targets = {k for k in self.bad_targets if k[0] != depth}
             if self.prev_depth == depth:
@@ -360,10 +363,12 @@ class Tracker:
         for yy, xx in zip(*((glyphs >= nh.GLYPH_CMAP_OFF).nonzero())):
             c = cmap_at(glyphs, xx, yy)
             if c == DNSTAIR:
-                self.down_stairs[depth] = (int(xx), int(yy))
+                if not (self.stairs3 and depth in self.down_stairs):
+                    self.down_stairs[depth] = (int(xx), int(yy))
                 self.all_down.setdefault(depth, set()).add((int(xx), int(yy)))
             elif c == UPSTAIR:
-                self.up_stairs[depth] = (int(xx), int(yy))
+                if not (self.stairs3 and depth in self.up_stairs):
+                    self.up_stairs[depth] = (int(xx), int(yy))
                 self.all_up.setdefault(depth, set()).add((int(xx), int(yy)))
             if c in OPEN_DOORS or c in CLOSED_DOORS:
                 self.doors.setdefault(depth, set()).add((int(xx), int(yy)))
@@ -1195,6 +1200,7 @@ class Session:
             from harness3 import H3, HARNESS3_REV
             self._rev, self._rev_from = HARNESS_REV, {}
             self.h3 = H3(self, harness3_rev or HARNESS3_REV)
+            self.tracker.stairs3 = self.h3.rev >= 16
         self.game.on_move = lambda d, x, y: self.tracker.visited.setdefault(d, set()).add((x, y))
         self.basic = basic
         self.history_len = history_len
@@ -1286,6 +1292,8 @@ class Session:
                     extra.append("key_prev_page")
                 if re.search(r"(?:^|\s): - ", screen, re.M):
                     extra.append("key_colon")
+                if self.h3.rev >= 16 and re.search(r"(?:^|\s)\$ - ", screen, re.M) and "key_dollar" not in allowed:
+                    extra.append("key_dollar")  # rev 16: gold in a menu (a box's coins)
                 allowed = [a for a in allowed if a not in ("confirm_enter", "escape_cancel")] + extra + [
                     a for a in ("confirm_enter", "escape_cancel") if a in allowed]
         self.mode, self.allowed = mode, allowed

@@ -389,3 +389,36 @@ Not fixed: `search_hidden` choosing walls far from the unexplored area (2, the s
 action to walk to a chosen square; `kick_door` walking to a far side of the door (2); `explore_1` leading away from a
 downstairs just found (2); rests stopped every few turns by a wererat in @ form, which ignores Elbereth (4, correct but
 costly); a failed boulder push hiding `move_` (1).
+
+## opus-g87 (revision 15)
+
+A lawful human Valkyrie on seed 87, 4 legs (reports in `runs/opus-g87-leg<N>-report.txt`). 301 moves, 2,394 turns,
+Dlvl 7, score 2,451. It took the Gnomish Mines stairs on Dlvl 2 by mistake and came back, got Excalibur from the
+second fountain dip on Dlvl 4, and reached XL 6. On Dlvl 7 a hostile gray unicorn (speed 24, up to 18 HP per hit pair)
+caught it in a corridor: `fight_M1` stopped at 60%, the next swing missed and took it to 15 HP, prayer was not
+offered (15 is above 1/7 of 59), and it died while engraving Elbereth.
+
+| Problem (legs) | Revision 16 |
+|---|---|
+| A speed-24 monster doing up to ~36 HP per turn of yours had only a FAST tag (4, the death) | HITS HARD tag with the most damage per turn; `fight_` stops when HP is at or below that |
+| Prayer not offered at 15/59 HP, with no reason (4) | NOT OFFERED NOW says HP is above 1/7 of the maximum and what to do instead |
+| `engrave_elbereth` said only "(engraving failed)" (4) | says the game ended, or what interrupted it |
+| `goto_upstairs_2` "probably Sokoban" on Dlvl 3, where there is one upstairs (2); the main upstairs called "the OTHER upstairs" on arriving at Dlvl 6 (4) | the Mines level's upstairs were never forgotten on returning to the main dungeon, and every map scan made the last upstairs seen the main ones: now a branch change clears them and the first seen stay main (replayed: both gone); "Sokoban" only on Dlvl 6-10 |
+| "Downstairs known" switched between the Mines and main stairs (1); on the other downstairs NAVIGATION gave their offset instead of "standing on" (1) | every known downstairs listed with where it leads; standing on either says so; the main dungeon's stairs are preferred for `descend` once the other is known to lead to the Mines |
+| `loot` left a box's 114 gold; the menu offered no way to pick `$` (1) | the menu reader takes gold lines (replayed: the menu shows only "$ - 114 gold pieces"); `key_dollar` offered in menus with gold |
+| `fight_M1` stopped after one swing at killer bees, without a reason (4) | says the monster moved out of reach |
+| Engrave-testing the steel wand showed the striking message, but the wand stayed "could be anything" (4); a silent result unexplained (1) | results remembered per wand (probably STRIKING, SLOW MONSTER, ...), shown on its zap actions, and the wand isn't offered for testing again; a silent result lists the wands it can be |
+| `explore_3` offered a locked door marked "Closed for inventory" as a door to kick (4) | the sign is recorded at the door (it was recorded where the walk ended), and the walk says it is a shop door |
+| A stinking cloud scroll's "Where do you want to center the cloud?" was cancelled (3) | aimed at the nearest hostile 3-5 squares away, else cancelled with the reason |
+| `descend` stopped at a locked door although another way existed (2) | the walk goes around it |
+| A rust trap's water reported as an unseen archer (2) | not counted as shooting |
+| Darts under a yellow mold corpse not listed (2); "your thrown darts (probably here)" after a dart slipped and flew elsewhere (3) | missiles thrown at a monster stay listed under its corpse; slipped throws aren't recorded |
+| `goto_I2` "arrived" where the dog had carried off the wand (1) | says the item is no longer there |
+| `explore_auto` walked past a wand (1) | walks stop once for a wand, ring or amulet |
+| `search_hidden` never chose the NE corridor end where the hidden door was (3) | it ended two squares wide, which the dead-end test didn't count: it does now (replayed at move 162: first choice) |
+| `search_hidden` kept choosing a spot next to a gas spore and stopping there (2) | spots within 2 of a monster, or just interrupted, are skipped for a while |
+
+No change: `fight_M2` diagonally out of a doorway (3) works in NetHack (attacks are not moves); `goto_F1` stopping on
+a door square with items (3) did not reproduce (replayed: it arrives). The leg template's list of known gaps was out of
+date (single-item pickup exists) and is corrected.
+
