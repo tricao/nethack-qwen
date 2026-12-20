@@ -515,3 +515,45 @@ levitation (10); the identify menu taking three moves (4, 12); a boulder pushed 
 12); the blessed teleport scroll's question (11); wand d (teleportation, from what it did) still "unidentified" (14,
 15); no status in the LEG COMPLETE output (7, 14); ITEMS IN VIEW stopping at 8 (15).
 
+## opus-g90 (revision 18)
+
+A lawful human Valkyrie on seed 90, 13 legs (reports in `runs/opus-g90-leg<N>-report.txt`). 1,011 moves, 7,647 turns,
+Dlvl 20, score 22,832. Excalibur came on the 4th dip on Dlvl 5; it gained fire, cold and sleep resistance and
+telepathy from corpses, ate a tin of dog meat (aggravate monster for the rest of the game), cleared most of the Big
+Room on Dlvl 11 and went from Dlvl 15 to 20 in one leg. On Dlvl 20 a captain with a long sword, tagged "up to about
+25 HP per turn", did 31 in a round; the wand of teleportation ran out on it; a swing at 58 HP was answered with 36,
+and it killed the character as it fled from 22 HP.
+
+Revision 18 in play: no walk crossed a hole or trap door; `zap_<l>_here` farmed XP with a wand of create monster;
+nobody reported `dig_down`, the camera or a bear trap (none was found or met).
+
+| Problem (legs) | Revision 19 |
+|---|---|
+| HITS HARD "up to about 25 HP per turn" for a captain that did 31 and 36 (13, the death) | the figure was divided by your own speed and left out weapon damage: now a full round, half again for armed monsters (replayed at move 996: 48); `fight_` stops on the same figure |
+| Below 60% HP `fight_M` made one attack per action (3, 6, 9, 13) | a fight begun below 60% goes on until it costs another 15% of the maximum or HP reaches 1/3 |
+| Engrave test: "The ground is riddled by bullet holes!" reported as "no engrave message", and every zap carried that guess (4, 5, 7) | MAGIC MISSILE (replayed at move 294); a wand is "silent" only when the game said nothing |
+| A tin that "smells like little dogs" was eaten by the harness's own "yes" (5) | refused, with the reason (replayed at move 382) |
+| "Some text has been burned into the floor here" offered as an item to pick up (5) | not an item |
+| A second wand of lightning marked empty because the first one was (8) | marked by letter |
+| Zapping teleportation: "no message: it missed or had no visible effect" while the monster vanished (13) | says the monster is gone from where it stood |
+| A wand out of ITEMS IN VIEW behind 8 nearer items (1, 2; also `opus-g89`) | wands, rings and amulets are listed beyond the 8 |
+| A just-killed horse's corpse "age unknown" (13) | the corpse is dated where the monster died when it stepped aside during the fight (not replayed) |
+| `search_hidden` searched room walls for 8 calls while NAVIGATION listed a dead end it "goes to first" (5, 6, 10) | dead ends searched under 15 turns rank before any wall; the list shows only dead ends it would still go to (not replayed) |
+| CROWDED "2 monsters are on you" with one 2 squares away (4) | "within 2 squares of you" |
+
+No change: "The door resists!" on closing is NetHack's failed-close message, not a lock (10); attacking diagonally
+out of a doorway works in NetHack, only moving doesn't (10); the 1/7 prayer threshold (6, 13).
+
+Not fixed: a walk moved by a teleportation trap reports only where it stopped (1); no `approach_` for some monsters
+in view, without a reason (1, 4); `explore_auto` not offered beside `explore_1` (1); explore passing a potion (2) and
+long loops (1); corridor following stopping after 12 squares (2); `goto_F2` and F ids changing after magic mapping
+(3); a stray ")" after dipping (3); daggers thrown from the dark with no warning until one hit (4); `goto_downstairs`
+walking 30 turns before saying boulders block the way (4); "eating 3 lichen corpses" when one is eaten (5); `rest_full`
+on Elbereth going on after a smudge once, and stopping for smudges with nothing near (6, 7, 9); a food ration listed
+after it was picked up (6); `@` symbols on the map that are not in MONSTERS IN VIEW and the 12-monster cap (7, 8);
+no prayer offered for cursed worn armor (8); `approach_` stopping diagonal to a doorway (8); danger tags ignoring
+your resistances (9); stairs under items and on the Rogue level (9, 12); a walk interrupted by an auto-pickup (9);
+`explore_N` stopping each step for the same sleeping leprechauns (10); lycanthropy not shown until the second bite
+(11); no direction for an unseen shooter (11); the identify menu by hand (11); diagonal `move_` offered in a doorway
+(12); no way around a monster "in the way" (13); nothing saying why an adjacent monster doesn't attack (13).
+

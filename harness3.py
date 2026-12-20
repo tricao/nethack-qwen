@@ -22,7 +22,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 18  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 19  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -141,6 +141,14 @@ HARNESS3_REV = 18  # 2: flee stops when hit; Weak or worse with prayer safe offe
 #                      single pick-ups and the square is re-read after one; seducers and the umber hulk's gaze
 #                      tagged; body armor not offered under a cloak; why descend is withheld; enlightenment
 #                      recognised by the engrave test
+#                  19: from opus-g90 (Dlvl 20, killed by a captain shown as "up to 25 HP per turn" that did 31 and
+#                      36): HITS HARD counts a full round whatever your speed and adds weapon damage for armed
+#                      monsters; a fight begun below 60% HP goes on until it costs another 15%; "bullet holes" is
+#                      magic missile; tins of dog or cat are refused; an engraving is not an item; a wand is marked
+#                      empty by its letter, not its name; a zap that makes the monster vanish says so; wands, rings
+#                      and amulets are listed beyond the 8 nearest items; a fight follows its corpse to the square
+#                      the monster died on; never-searched corridor dead ends come first in search_hidden and
+#                      NAVIGATION lists only the ones it would go to; CROWDED says "within 2 squares"
 
 M1_POIS, M1_ACID, M1_NOHANDS, M1_CONCEAL = 0x10000000, 0x8000000, 0x2000, 0x80
 TOUCH_STONES = {"cockatrice", "chickatrice"}  # rev 7: walks keep a square away from these where they can
@@ -565,6 +573,8 @@ class H3:
         if p is not None and self.rev >= 16 and (name in MAX_HIT or (self.rev >= 18 and name in MAX_HIT18)):
             bl = obs["blstats"]
             per_turn = MAX_HIT.get(name, MAX_HIT18.get(name, 0)) * max(p.mmove, 12) // (15 if self.fast else 12)
+            if self.rev >= 19:
+                per_turn = self.max_round(m)
             if per_turn * 10 >= int(bl[11]) * 3 or per_turn >= 25:
                 out.append(f"HITS HARD: up to about {per_turn} HP per turn of yours (speed {p.mmove}"
                            + (", so it gets extra attacks" if p.mmove > (15 if self.fast else 12) else "")
@@ -589,6 +599,18 @@ class H3:
                                                                                if name == "brown pudding" else
                                                                                "; its bite corrodes"))
         return out
+
+    def max_round(self, m):
+        """Rev 19: the most a monster can do between two of your moves: its attack dice at their maximum, half as much
+        again for one that fights with a weapon (the dice don't include the weapon's own damage), and its speed
+        against 12 - being fast yourself doesn't make its round smaller (a captain "up to 25" did 31 and 36)."""
+        name, p = m["name"], m["p"]
+        base = MAX_HIT.get(name, MAX_HIT18.get(name, 0))
+        armed = m["char"] in ("@", "C") or re.search(r"\b(orc|Uruk-hai|dwarf|gnome|elf|soldier|sergeant|lieutenant|"
+                                                     r"captain|giant)\b", name) or name.endswith(("orc", "-hai", "-elf"))
+        if armed and not re.search(r"zombie|mummy", name):
+            base = base * 3 // 2
+        return base * max(p.mmove, 12) // 12
 
     def scan_items(self, obs, dist):
         if self.rev >= 3:
@@ -662,6 +684,9 @@ class H3:
                     text += " (often a MIMIC in disguise: don't walk into it; throw something at it first)"
                 out.append({"x": xx, "y": yy, "steps": dist.get((xx, yy)), "text": text, "dx": xx - x, "dy": yy - y})
         out.sort(key=lambda i: (i["steps"] is None, i["steps"] or 0, max(abs(i["dx"]), abs(i["dy"])), i["y"], i["x"]))
+        if self.rev >= 19:  # rev 19: a wand, ring or amulet farther off than the 8 nearest items is still worth a line
+            extra = [it for it in out[8:] if re.search(r"\b(wand|ring|amulet)\b(?! mail)", it["text"])][:3]
+            return out[:8] + extra
         return out[:8]
 
     def corpse_age(self, depth, x, y, name):
@@ -845,6 +870,8 @@ class H3:
                                                r"^The .*(hits|misses|bites|stings|touches|swings|grabs)|!$|"
                                                r"Things that you feel|couldn't quite make out", t)):
                 continue  # rev 10: messages that came in while looking (blind or in a fight) are not items
+            elif self.rev >= 19 and re.match(r"Some(thing| text) ", t):
+                continue  # rev 19: "Some text has been burned into the floor here."
             elif self.rev >= 14 and not re.match(r"(an?|the|\d+|some|uncursed|blessed|cursed)\b", t, re.I):
                 continue  # rev 14: a floor item reads "a ...", "the ...", "3 ..."; anything else is a message
             elif not re.match(r"(There is|There are|Something is written|You see no objects|You read|Things that)", t):
@@ -1148,10 +1175,10 @@ class H3:
                 best = (n, d, sx, sy, "open door (no diagonal attacks through a door)" if door else
                         "doorway" if c == A.DOORWAY else "corridor square")
         if not best:
-            return (f"CROWDED: {len(threats)} hostile monsters are on you and {here} squares around you are open to "
+            return (f"CROWDED: {len(threats)} hostile monsters are {'within 2 squares of' if self.rev >= 19 else 'on'} you and {here} squares around you are open to "
                     "them; no doorway or corridor within 5 steps would narrow that")
         n, d, sx, sy, kind = best
-        return (f"CROWDED: {len(threats)} hostile monsters are on you and {here} squares around you are open to them. "
+        return (f"CROWDED: {len(threats)} hostile monsters are {'within 2 squares of' if self.rev >= 19 else 'on'} you and {here} squares around you are open to them. "
                 f"The {kind} {A.offset_text(sx - x, sy - y)} ({d} step(s)) can be reached from only {n} side(s): "
                 "fighting from there means fewer attacks per turn (walk with move_; the monsters get free hits on "
                 "the way)")
@@ -1263,7 +1290,8 @@ class H3:
         elif not stairs:
             lines.append("No unexplored exits left: hidden passages are likely (search_hidden).")
             if self.rev >= 8:
-                ends = [sp for sp in self.hidden_spots3(obs) if sp[2] == "corridor dead end"][:3]
+                ends = [sp for sp in self.hidden_spots3(obs) if sp[2] == "corridor dead end"
+                        and not (self.rev >= 19 and tracker.searched.get((depth, sp[0], sp[1]), 0) >= 25)][:3]
                 if ends:
                     lines.append("Corridor dead ends not searched enough (search_hidden goes to these first): "
                                  + "; ".join(A.offset_text(ex - x, ey - y) for ex, ey, _ in ends))
@@ -1829,7 +1857,7 @@ class H3:
                 for k in drop(rf"^(fight|approach)_M{i}$|_at_M{i}$"):
                     del acts[k]
         for l, oc, t in inv:  # wands that said "Nothing happens"
-            if oc == nh.WAND_CLASS and t in self.empty_wands:
+            if oc == nh.WAND_CLASS and ((l, t) if self.rev >= 19 else t) in self.empty_wands:
                 for k in drop(rf"^zap_{re.escape(l)}_"):
                     del acts[k]
                 acts[f"drop_{l}"] = f"drop {l} - {t} (it is empty: \"Nothing happens\")"
@@ -1920,7 +1948,8 @@ class H3:
         if self.engulfer(obs) or self.nohands():
             return out
         for l, oc, t in inv:
-            if oc == nh.WAND_CLASS and t not in self.empty_wands and "(0:0)" not in t and not self.fast and (
+            if oc == nh.WAND_CLASS and t not in self.empty_wands and (l, t) not in self.empty_wands \
+                    and "(0:0)" not in t and not self.fast and (
                     "wand of speed monster" in t or self.wand_hints.get(wand_key(t)) == "SPEED MONSTER"):
                 out[f"zap_{l}_at_self"] = (f"zap {l} - {t} at yourself: a speed monster wand makes you permanently "
                                            "FAST (one charge; about a third more moves for the rest of the game)")
@@ -2074,13 +2103,21 @@ class H3:
                 m = re.search(r"smells like (.*?)\.\s*Eat it\?", top)
                 if m:
                     bad = re.search(r"cockatrice|chickatrice|Medusa|green slime", m.group(1))
-                    game.press("n" if bad else "y")
+                    pet = self.rev >= 19 and re.search(r"\b(dogs?|cats?|kittens?|housecats?)\b", m.group(1))
+                    game.press("n" if bad or pet else "y")
+                    if pet and not bad:
+                        msgs.append("(not eaten: dog or cat meat makes you aggravate monsters for the rest of the game)")
                     if bad:
                         msgs.append("(not eaten: deadly meat)")
                     continue
                 if self.rev >= 8 and top.startswith("Eat it?"):
                     bad = any(re.search(r"cockatrice|chickatrice|Medusa|green slime", t) for t in msgs[-3:])
-                    game.press("n" if bad else "y")  # a tin's contents (the smell came in an earlier message)
+                    pet = self.rev >= 19 and any(re.search(r"smells like .*\b(dogs?|cats?|kittens?|housecats?)\b", t)
+                                                 for t in msgs[-3:])
+                    game.press("n" if bad or pet else "y")  # a tin's contents (the smell came in an earlier message)
+                    if pet and not bad:
+                        msgs = [t for t in msgs if not t.startswith("Eat it?")]
+                        msgs.append("(not eaten: dog or cat meat makes you aggravate monsters for the rest of the game)")
                     continue
                 if re.match(r"Call (a|an|the) ", top):
                     game.press("\x1b")  # naming an item type: not needed
@@ -2238,6 +2275,10 @@ class H3:
                     self.thrown_mem[k] += " and " + what  # rev 17: two different missiles thrown at the same monster
                 elif self.rev >= 16 and not slipped:
                     self.thrown_mem[k] = what
+            if self.rev >= 19 and kind == "zap" and not msgs and not game.done and not any(
+                    (m_["x"], m_["y"]) == (target["x"], target["y"]) for m_ in self.scan_monsters(game.obs)):
+                msgs.append(f"(the {target['name']} is gone from where it stood: teleported elsewhere on the level, or "
+                            "made invisible)")
             return " | ".join(msgs) or ("(no message: it missed or had no visible effect)" if self.rev >= 9
                                         else "(done)"), None
         if action == "flee":
@@ -2493,7 +2534,7 @@ class H3:
         if any("Nothing happens" in t for t in msgs) and not any("wrest" in t for t in msgs):
             t = next((t for l, oc, t in self.inventory_items(self.game.obs) if l == letter and oc == nh.WAND_CLASS), None)
             if t:
-                self.empty_wands.add(t)
+                self.empty_wands.add((letter, t) if self.rev >= 19 else t)
 
     def pick_up_food(self):
         """Rev 9: from the pick-up menu take only the food (lichen and lizard corpses too, never other corpses)."""
@@ -2830,6 +2871,7 @@ class H3:
         game = self.game
         bl = game.obs["blstats"]
         x, y, maxhp = int(bl[0]), int(bl[1]), int(bl[11])
+        hp0 = int(bl[10])
         tx, ty = mon["x"], mon["y"]
         key = next(k for dx, dy, k in A.DIRS.values() if (dx, dy) == (tx - x, ty - y))
         crowd = sum(1 for m in self.scan_monsters(game.obs) if m["dist"] == 1 and m["status"] == "hostile")
@@ -2846,6 +2888,8 @@ class H3:
                         if m_["dist"] == 1 and m_["status"] == "hostile" and m_["name"] == mon["name"]]
                 if same:  # it stepped aside (bees, ants): keep after it
                     tx, ty = same[0]["x"], same[0]["y"]
+                    if self.rev >= 19:
+                        self.fight_at = (int(bl[12]), tx, ty)  # rev 19: its corpse will lie here, not where it stood
                     key = next(k for dx, dy, k in A.DIRS.values() if (dx, dy) == (tx - x, ty - y))
                     g = int(game.obs["glyphs"][ty, tx])
             if not is_mon(g) or nh.glyph_is_pet(g):
@@ -2877,7 +2921,13 @@ class H3:
                     t.startswith("USES ITEMS") for t in self.tags(game.obs, mon))):
                 weak = False  # rev 12: armed humanoids and level 4-5 monsters hit too hard for the 35% rule
             le = self.rev >= 9  # rev 9: exactly 60% stops too
-            if ((hp * 20 <= maxhp * 7) if le else (hp * 20 < maxhp * 7)) if weak else \
+            if self.rev >= 19 and not weak and hp0 * 5 <= maxhp * 3:
+                # rev 19: you chose to fight below 60%: go on until it has cost another 15% of your maximum, or 1/3 is
+                # reached (stopping after every swing made each blow a whole action)
+                if hp <= hp0 - maxhp * 15 // 100 or hp * 3 <= maxhp:
+                    msgs.append(f"(stopped: this fight has cost {hp0 - hp} HP; you are at {hp}/{maxhp})")
+                    break
+            elif ((hp * 20 <= maxhp * 7) if le else (hp * 20 < maxhp * 7)) if weak else \
                     ((hp * 5 <= maxhp * 3) if le else (hp * 5 < maxhp * 3)):
                 msgs.append("(stopped: HP below 35%)" if weak else "(stopped: HP below 60%)")
                 break
@@ -2886,6 +2936,8 @@ class H3:
                 break
             if self.rev >= 16 and mon["name"] in MAX_HIT and mon["p"] is not None:
                 per_turn = MAX_HIT[mon["name"]] * max(mon["p"].mmove, 12) // (15 if self.fast else 12)
+                if self.rev >= 19:
+                    per_turn = self.max_round(mon)
                 if hp <= per_turn:
                     msgs.append(f"(stopped: HP {hp} - the {mon['name']} can do up to {per_turn} in one turn)")
                     break
@@ -3043,6 +3095,8 @@ class H3:
             t = next((t for l, oc, t in self.inventory_items(game.obs) if l == letter and oc == nh.WAND_CLASS), None)
             joined = " ".join(msgs + m)
             hint = next((h for pat, h in ENGRAVE_HINTS if re.search(pat, joined)), None)
+            if self.rev >= 19 and re.search(r"bullet holes", joined):
+                hint = "MAGIC MISSILE (2d6 to everything in a line)"
             if self.rev >= 18 and re.search(r"self-knowledgeable", joined):
                 hint = "ENLIGHTENMENT (shows your attributes; harmless, no use in a fight)"
                 for _ in range(4):  # its attribute pages
@@ -3050,7 +3104,9 @@ class H3:
                         game.press("\x1b")
             if t and unidentified(t, "wand"):
                 hint = hint or (SILENT_WAND if not re.search(r"wrest|out of charges|Nothing happens", joined)
-                                and not re.search(r"(gravel|bugs out|lightning|burn|engrave|melt)", joined) else None)
+                                and not re.search(r"(gravel|bugs out|lightning|burn|engrave|melt)", joined)
+                                and not (self.rev >= 19 and len(re.sub(r"You (write|wipe out|engrave)[^.]*\.|\s", "",
+                                                                       joined)) > 0) else None)
                 if hint:
                     self.wand_hints[wand_key(t)] = hint
                     out += f" (engrave-test result for {wand_key(t)}: {hint})"
@@ -3848,6 +3904,8 @@ class H3:
             base = sc - (20 if done >= 15 else 0) - (25 if done >= 15 and kind == "corridor dead end" else 0)
             if self.rev >= 8 and kind == "corridor dead end":
                 base -= 60  # rev 8: a corridor that just stops almost always goes on behind a hidden passage
+                if self.rev >= 19 and done < 15:
+                    base -= 150  # rev 19: before any room wall, however near the wall is
             out.append((base - behind // 2 + (30 if done >= 10 else 0), xx, yy, kind))
         return out
 
