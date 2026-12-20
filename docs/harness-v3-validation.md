@@ -557,3 +557,44 @@ your resistances (9); stairs under items and on the Rogue level (9, 12); a walk 
 (11); no direction for an unseen shooter (11); the identify menu by hand (11); diagonal `move_` offered in a doorway
 (12); no way around a monster "in the way" (13); nothing saying why an adjacent monster doesn't attack (13).
 
+## opus-g91 (revision 19)
+
+A lawful human Valkyrie on seed 91, 14 legs (reports in `runs/opus-g91-leg<N>-report.txt`). 1,113 moves, 7,628 turns,
+deepest Dlvl 21, score 24,708. Excalibur came on the first dip (Dlvl 9); it reached Dlvl 20 by move 590 with 54 max
+HP, found Medusa's level below with no levitation or reflection, and spent 520 moves on Dlvl 19-20 looking for a way
+past. A scroll of destroy armor and a rust monster took AC from -1 to 6. An invisible lieutenant with a crossbow
+hunted it on Dlvl 20: a teleport scroll and a prayer each saved it once, no wand could be aimed at the attacker, and
+four `flee` actions failed in a row.
+
+Revision 19 in play: the tin of dog meat did not come up; the below-60% fight rule let a fight run 7 attacks from
+22/51 HP (as intended) but stopped every swing "cost 0 HP" below 1/3 (corrected below); "is gone... teleported" was
+shown for a jelly that had moved one square (corrected below).
+
+| Problem (legs) | Revision 20 |
+|---|---|
+| No zap at an unseen monster: `zap_J_at_M1` refused (14, the death; also 4) | wands can be zapped at its mark within 3 squares (replayed at move 1058) |
+| `flee` offered and failing four times against it (14) | the description warns and names the alternatives |
+| A mountain centaur took 50 of 57 HP in one `fight_M1`, with no HITS HARD tag (10); ogre king untagged (13) | damage figures for about 70 more monsters; replayed at move 739: tag reads 55, the fight stops after one round at 44 HP |
+| `fight_M1` at a dust vortex went on swinging at the cockatrice that took its square (9) | stops when a different monster stands there |
+| `fight_M1` stopping every swing, "cost 0 HP", at 19/61 (14) | below 1/3 it stops only on a swing that cost HP |
+| An old orc corpse "fresh, died 0 turns ago" after a pudding was killed on it; an old corpse fresh after a kill while blind (4) | the corpse must be the monster you fought; blind kills date only the square fought over |
+| `wear_P` never offered for a faded pall over body armor (11, 13, 14) | it was taken for body armor: "faded pall" and "coarse mantelet" are cloaks (replayed at move 901) |
+| The fire horn asked for its direction by hand (13) | `apply_<l>_at_M<n>` |
+| "is gone: teleported or made invisible" for a jelly that moved one square (10) | only when no monster of that name is in view |
+| "YOU ARE IN A PIT" after "You escape a pit" (13); `dig_down` offered in a doorway (8) | cleared; withheld |
+
+Not fixed: a walk stopping each step beside a harmless adjacent monster such as a gas spore or floating eye (1, 2, 4,
+14); explore targets that differ from the NAVIGATION list or need a diagonal squeeze (1, 3, 5, 6); the Rogue level
+losing dark room floors and showing stairs as `%` (7); `search_hidden` searching beside you instead of the listed
+dead end (7); "You see here a ring" with no pick-up action (5, 8: not reproduced from the log); items under a pile's
+top item (2) and stairs under items (3, 11, 12); RECENTLY SEEN keeping polymorphed or dead monsters (10, 11);
+`goto_` offered then "boulders block every way" or "no known way" across water (8, 9); a remembered worm tail
+blocking a walk (13); `goto_upstairs_2` on a level with one upstairs (14); a walk entering an unseen monster's square
+(14); no warning for chameleon corpses, spellbooks, `force_box` with Excalibur, or the lightning wand's blinding
+flash (1, 7, 10, 11); wounded legs not shown and `kick_door` offered (8); `remove_` offered for a cursed ring (14);
+`rest_full` stopping for Elbereth smudges or distant messages (3, 14); moves in a pit vanishing after one try (6, 12);
+the first lycanthropy bite (12); no direction for an unseen shooter (3).
+
+The larger lesson is not a harness bug: at Dlvl 20 with 54-61 max HP and AC 4-6 the character was too weak for what
+lives there, and Medusa needs levitation or reflection found on the way down.
+

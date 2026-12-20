@@ -22,7 +22,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 19  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 20  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -149,6 +149,14 @@ HARNESS3_REV = 19  # 2: flee stops when hit; Weak or worse with prayer safe offe
 #                      and amulets are listed beyond the 8 nearest items; a fight follows its corpse to the square
 #                      the monster died on; never-searched corridor dead ends come first in search_hidden and
 #                      NAVIGATION lists only the ones it would go to; CROWDED says "within 2 squares"
+#                  20: from opus-g91 (Dlvl 21, killed by an invisible lieutenant on Dlvl 20): wands can be zapped
+#                      at an unseen monster's mark and flee says it rarely works against one; damage figures for
+#                      centaurs, ogres, golems, puddings, vampires and more (a mountain centaur did 50 HP in one
+#                      fight_); fight_ stops when a different monster takes the target's square; a fight begun
+#                      below 1/3 HP no longer stops on a swing that cost nothing; a kill no longer dates another
+#                      monster's old corpse as fresh; "faded pall" and "coarse mantelet" are cloaks; fire and
+#                      frost horns are aimed at a monster; no dig_down in a doorway; escaping a pit clears the
+#                      pit line; a zap only says "gone" when no monster of that name is left in view
 
 M1_POIS, M1_ACID, M1_NOHANDS, M1_CONCEAL = 0x10000000, 0x8000000, 0x2000, 0x80
 TOUCH_STONES = {"cockatrice", "chickatrice"}  # rev 7: walks keep a square away from these where they can
@@ -219,7 +227,8 @@ PRAY_ODDS = [(300, "6 times in 10"), (350, "2 times in 3"), (450, "3 times in 4"
 def armor_slot(text, rev=0):
     low = text.lower()
     if rev >= 15:  # rev 15: unidentified appearances
-        if re.search(r"\b(cope|cape|piece of cloth|opera cloak)\b", low):
+        if re.search(r"\b(cope|cape|piece of cloth|opera cloak)\b", low) or (
+                rev >= 20 and re.search(r"\b(pall|mantelet)\b", low)):
             return "cloak"
         if re.search(r"\b(plumed|etched|crested|visored) helmet\b", low):
             return "helmet"
@@ -271,6 +280,19 @@ SEDUCE = {"incubus": "SEDUCES: takes off your armor piece by piece and may drain
                       "range or fast; it is not after your HP",
           "umber hulk": "ITS GAZE CONFUSES you when you see it (you then move and attack in random directions)"}
 MAX_HIT18 = {"warg": 16, "minotaur": 76, "zruty": 41, "mastodon": 64}
+MAX_HIT20 = {"plains centaur": 6, "forest centaur": 14, "mountain centaur": 22, "ogre": 10, "ogre lord": 12,
+             "ogre king": 15, "black pudding": 24, "brown pudding": 4, "ochre jelly": 18, "stalker": 16,
+             "vampire": 12, "vampire lord": 16, "Vlad the Impaler": 30, "leather golem": 12, "wood golem": 12,
+             "flesh golem": 32, "clay golem": 30, "stone golem": 24, "glass golem": 32, "iron golem": 40,
+             "gold golem": 12, "salamander": 52, "balrog": 56, "pit fiend": 24, "ice devil": 28, "horned devil": 17,
+             "marilith": 46, "shopkeeper": 32, "watch captain": 32, "werewolf": 8, "cobra": 8, "bugbear": 8,
+             "dwarf lord": 8, "Elvenking": 16, "long worm": 4, "lich": 10, "demilich": 12, "master lich": 18,
+             "arch-lich": 30, "Nazgul": 4, "couatl": 13, "ki-rin": 28, "Angel": 26, "shark": 20, "giant eel": 12,
+             "electric eel": 24, "kraken": 46, "red dragon": 32, "white dragon": 32, "blue dragon": 32,
+             "green dragon": 32, "black dragon": 32, "orange dragon": 32, "yellow dragon": 32, "gray dragon": 32,
+             "silver dragon": 32, "trapper": 8, "lurker above": 8, "skeleton": 9, "human zombie": 8,
+             "giant zombie": 16, "human mummy": 12, "ettin mummy": 16, "cockatrice": 3}
+HORN_RE = r"\b(fire|frost) horn\b"
 NODIR_WAND = r"wand of (create monster|light|secret door detection|enlightenment|wishing)\b"
 NO_CROSS = r"\b(hole|trap door|level teleporter|magic portal)\b"  # rev 18: traps a walk never crosses
 
@@ -570,7 +592,8 @@ class H3:
         if self.rev >= 9 and name == "Medusa":
             out.append("HER GAZE TURNS YOU TO STONE if you see her: never approach, attack or zap her unless you are "
                        "blind or have reflection (she looks like @ on the map)")
-        if p is not None and self.rev >= 16 and (name in MAX_HIT or (self.rev >= 18 and name in MAX_HIT18)):
+        if p is not None and self.rev >= 16 and (name in MAX_HIT or (self.rev >= 18 and name in MAX_HIT18)
+                                                 or (self.rev >= 20 and name in MAX_HIT20)):
             bl = obs["blstats"]
             per_turn = MAX_HIT.get(name, MAX_HIT18.get(name, 0)) * max(p.mmove, 12) // (15 if self.fast else 12)
             if self.rev >= 19:
@@ -606,8 +629,11 @@ class H3:
         against 12 - being fast yourself doesn't make its round smaller (a captain "up to 25" did 31 and 36)."""
         name, p = m["name"], m["p"]
         base = MAX_HIT.get(name, MAX_HIT18.get(name, 0))
+        if self.rev >= 20:
+            base = base or MAX_HIT20.get(name, 0)
         armed = m["char"] in ("@", "C") or re.search(r"\b(orc|Uruk-hai|dwarf|gnome|elf|soldier|sergeant|lieutenant|"
-                                                     r"captain|giant)\b", name) or name.endswith(("orc", "-hai", "-elf"))
+                                                     r"captain|giant)\b", name) or (self.rev >= 20 and re.search(
+                                                         r"\bogre\b|balrog|salamander|skeleton|watch", name)) or name.endswith(("orc", "-hai", "-elf"))
         if armed and not re.search(r"zombie|mummy", name):
             base = base * 3 // 2
         return base * max(p.mmove, 12) // 12
@@ -791,6 +817,9 @@ class H3:
             fa = getattr(self, "fight_at", None)
             if fa and fa[0] == depth:
                 spots.append(fa[1:])
+            if self.rev >= 20:  # rev 20: only where you fought, and never over a corpse already dated
+                spots = [sp for sp in ([fa[1:]] if fa and fa[0] == depth else [])
+                         if (depth,) + tuple(sp) not in self.corpses]
             for xx, yy in spots:
                 if not nh.glyph_is_monster(int(obs["glyphs"][yy, xx])):
                     self.corpses[(depth, xx, yy)] = (turn, "*")
@@ -820,7 +849,11 @@ class H3:
                 if nh.glyph_is_body(g):
                     cname = nh.permonst(g - nh.GLYPH_BODY_OFF).mname
                     rec = self.corpses.get(fa)
-                    if (rec is None or rec[1] != cname) and cname not in self.corpse_hist.get(fa, {}):
+                    fn = getattr(self, "fight_name", None)
+                    other = self.rev >= 20 and fn not in (None, "unseen monster") and fn != cname and not (
+                        int(bl[25]) & (nh.BL_MASK_HALLU | nh.BL_MASK_BLIND))
+                    # rev 20: you killed a pudding standing on an old orc corpse: that corpse is not fresh
+                    if (rec is None or rec[1] != cname) and cname not in self.corpse_hist.get(fa, {}) and not other:
                         self.corpses[fa] = (turn, cname)
 
     def look(self):
@@ -1452,6 +1485,10 @@ class H3:
                 acts["flee"] = ("move away from the nearby monsters, toward the upstairs. EVERY monster near you is "
                                 "FASTER than you, so they keep up and hit you as you go: only worth it when stairs "
                                 "or a door are a step or two away")
+            if self.rev >= 20 and "flee" in acts and any(m["name"] == "unseen monster" and m["dist"] <= 3
+                                                         for _, m in hostile):
+                acts["flee"] += (". AN UNSEEN MONSTER is on you: its speed is unknown and fleeing has failed against "
+                                 "one before - stairs, a teleport, or a wand zapped at its square are better")
         respects = [m for _, m in near6 if "IGNORES ELBERETH" not in self.tags(obs, m)]
         door_sq = self.rev >= 7 and (under in A.OPEN_DOORS | A.CLOSED_DOORS | {A.DOORWAY}
                                      or (x, y) in tracker.doors.get(depth, ()))
@@ -1541,6 +1578,16 @@ class H3:
                 if not re.search(r"\(0:0\)", t) and not self.nohands():
                     acts[f"zap_{l}_here"] = f"zap {l} - {t} (it needs no direction or target)"
                 continue
+            if self.rev >= 20 and oc == nh.TOOL_CLASS and re.search(HORN_RE, t):
+                for i, m, d in in_line:
+                    acts[f"apply_{l}_at_M{i}"] = (f"blow {l} - {t} at M{i} {m['name']} ({d}): a 6d6 bolt along the "
+                                                  "line; it can miss and it bounces off walls")
+            if self.rev >= 20 and oc == nh.WAND_CLASS and "(0:0)" not in t and (l, t) not in self.empty_wands:
+                for i, m in hostile:
+                    if m["name"] == "unseen monster" and m["dist"] <= 3 and self.in_line(obs, m):
+                        acts[f"zap_{l}_at_M{i}"] = (f"zap {l} - {t} at M{i}, the unseen monster's last known square "
+                                                    f"({self.in_line(obs, m)}): a ray or bolt hits it if it is "
+                                                    "anywhere on that line")
             if self.rev >= 18 and oc == nh.TOOL_CLASS and "camera" in t:
                 for i, m, d in in_line:
                     acts[f"apply_{l}_at_M{i}"] = (f"flash {l} - {t} at M{i} {m['name']} ({d}): blinds it for a while "
@@ -1983,6 +2030,9 @@ class H3:
             special = ((x, y) in tr.all_down.get(depth, ()) or (x, y) in tr.all_up.get(depth, ())
                        or (x, y) in (tr.down_stairs.get(depth), tr.up_stairs.get(depth))
                        or under in (A.UPSTAIR, A.DNSTAIR, 27, 29, 30, 31) or self.feat_mem.get((depth, x, y)))
+            if self.rev >= 20 and (under in A.OPEN_DOORS | A.CLOSED_DOORS | {A.DOORWAY}
+                                   or (x, y) in tr.doors.get(depth, ())):
+                special = True
             if special or int(bl[23]) == 4 or depth in self.no_dig or castle or int(bl[25]) & nh.BL_MASK_LEV:
                 self.why.append("dig_down: not on stairs, an altar, a fountain or a throne, not while levitating, and "
                                 "not where the floor can't be dug through")
@@ -2239,6 +2289,9 @@ class H3:
             if "direction" in A.screen_text(game.obs).splitlines()[0].lower():
                 game.press(A.DIRS[d][2])
             ok, msgs = self.settle()
+            if self.rev >= 20 and re.search(HORN_RE, next((t for l, oc, t in self.inventory_items(obs)
+                                                           if l == m.group(1)), "")):
+                return " | ".join(msgs) or "(no message: the horn is out of charges, or the bolt missed)", None
             return " | ".join(msgs) or (f"(flashed at the {target['name']}: no message - it was not blinded, or the "
                                         "camera is out of charges)"), None
         if action == "dig_down" and self.rev >= 18:
@@ -2276,7 +2329,9 @@ class H3:
                 elif self.rev >= 16 and not slipped:
                     self.thrown_mem[k] = what
             if self.rev >= 19 and kind == "zap" and not msgs and not game.done and not any(
-                    (m_["x"], m_["y"]) == (target["x"], target["y"]) for m_ in self.scan_monsters(game.obs)):
+                    (m_["x"], m_["y"]) == (target["x"], target["y"]) or (self.rev >= 20 and m_["name"] == target["name"])
+                    for m_ in self.scan_monsters(game.obs)) and not (
+                        self.rev >= 20 and target["name"] == "unseen monster"):
                 msgs.append(f"(the {target['name']} is gone from where it stood: teleported elsewhere on the level, or "
                             "made invisible)")
             return " | ".join(msgs) or ("(no message: it missed or had no visible effect)" if self.rev >= 9
@@ -2877,6 +2932,7 @@ class H3:
         crowd = sum(1 for m in self.scan_monsters(game.obs) if m["dist"] == 1 and m["status"] == "hostile")
         cond0 = int(bl[25])
         self.fight_at = (int(bl[12]), tx, ty)
+        self.fight_name = mon["name"]
         msgs, swings, biggest = [], 0, 0
         is_mon = lambda g: (nh.glyph_is_monster(g) or nh.glyph_is_invisible(g)
                             or (self.rev >= 7 and nh.glyph_is_swallow(g)))
@@ -2896,6 +2952,12 @@ class H3:
                 if self.rev >= 16 and swings:
                     msgs.append(f"(stopped: the {mon['name']} moved out of reach)")
                 break
+            if self.rev >= 20 and swings and nh.glyph_is_monster(g) and mon["p"] is not None and not (
+                    int(game.obs["blstats"][25]) & nh.BL_MASK_HALLU):
+                now = nh.permonst(nh.glyph_to_mon(g)).mname
+                if now != mon["name"]:
+                    msgs.append(f"(stopped: a {now} now stands where the {mon['name']} was)")
+                    break
             hp_before = int(game.obs["blstats"][10])
             if swings == 0:
                 game.press(key)  # a plain move: it asks "Really attack?" about a peaceful monster
@@ -2924,7 +2986,7 @@ class H3:
             if self.rev >= 19 and not weak and hp0 * 5 <= maxhp * 3:
                 # rev 19: you chose to fight below 60%: go on until it has cost another 15% of your maximum, or 1/3 is
                 # reached (stopping after every swing made each blow a whole action)
-                if hp <= hp0 - maxhp * 15 // 100 or hp * 3 <= maxhp:
+                if hp <= hp0 - maxhp * 15 // 100 or (hp * 3 <= maxhp and (self.rev < 20 or hp < hp0)):
                     msgs.append(f"(stopped: this fight has cost {hp0 - hp} HP; you are at {hp}/{maxhp})")
                     break
             elif ((hp * 20 <= maxhp * 7) if le else (hp * 20 < maxhp * 7)) if weak else \
@@ -2934,8 +2996,9 @@ class H3:
             if biggest and hp < 2 * biggest:
                 msgs.append(f"(stopped: HP {hp} is less than twice the biggest hit, {biggest})")
                 break
-            if self.rev >= 16 and mon["name"] in MAX_HIT and mon["p"] is not None:
-                per_turn = MAX_HIT[mon["name"]] * max(mon["p"].mmove, 12) // (15 if self.fast else 12)
+            if self.rev >= 16 and (mon["name"] in MAX_HIT or (self.rev >= 20 and mon["name"] in MAX_HIT20)) \
+                    and mon["p"] is not None:
+                per_turn = MAX_HIT.get(mon["name"], 0) * max(mon["p"].mmove, 12) // (15 if self.fast else 12)
                 if self.rev >= 19:
                     per_turn = self.max_round(mon)
                 if hp <= per_turn:
@@ -3236,7 +3299,9 @@ class H3:
                                                  r"There is a (spiked )?pit here\. .*(still|fall)", joined)):
                 self.in_pit = True
                 self.pit_at = (depth, x, y)
-            if re.search(r"You crawl to the edge of the pit|You float up, out of the pit|out of the pit", joined):
+            if re.search(r"You crawl to the edge of the pit|You float up, out of the pit|out of the pit", joined) or (
+                    self.rev >= 20 and re.search(r"You escape a (spiked )?pit|You are released from the trap", joined)
+                    and not re.search(r"still in a pit", joined)):
                 self.in_pit = False
             if re.search(r"it turns out to be locked|Hmmm, it turns out|is locked\.", joined) and \
                     any(re.search(r"\b(large box|chest)\b", t) for t in self.here):
