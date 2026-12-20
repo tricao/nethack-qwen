@@ -1409,8 +1409,10 @@ class Session:
         """Dismiss --More-- during a bigger action. Returns (can go on, messages seen)."""
         game, msgs, guard = self.game, [], 0
         screen = screen_text(game.obs)
+        clean = self.h3 is not None and self.h3.rev >= 17  # rev 17: results never show the --More-- marker itself
         while self._has_more(screen) and not game.done and guard < 20:
-            msgs.append(self._top_message(screen))
+            top = self._top_message(screen)
+            msgs.append(re.sub(r"\s*--More--\s*", " ", top).strip() if clean else top)
             game.press("\r")
             screen = screen_text(game.obs)
             guard += 1
@@ -1739,7 +1741,21 @@ class Session:
         self.steps += 1
         self._zap_unknown = zap_unknown
         msg = bytes(game.obs["message"]).decode("latin1").rstrip("\x00").strip()
-        if macro_msg is not None:
+        if macro_msg is not None and self.h3 and self.h3.rev >= 17 and len(macro_msg) > 900:
+            # rev 17: a long result keeps its start and its end (the end says why the action stopped), cut between
+            # messages instead of mid-word (a nymph's thefts were cut off after 400 characters)
+            parts = macro_msg.split(" | ")
+            head, tail = [], []
+            while parts and len(" | ".join(head + [parts[0]])) <= 500:
+                head.append(parts.pop(0))
+            while parts and len(" | ".join([parts[-1]] + tail)) <= 330:
+                tail.insert(0, parts.pop())
+            msg = " | ".join(head + ([f"(... {len(parts)} more message(s) left out ...)"] if parts else []) + tail)
+            if len(msg) > 1100:  # one enormous message: cut it at a word
+                msg = msg[:1000].rsplit(" ", 1)[0] + " (...cut)"
+        elif macro_msg is not None and self.h3 and self.h3.rev >= 17:
+            msg = macro_msg
+        elif macro_msg is not None:
             msg = macro_msg[:400]
         self.history.append({"action": action, "message": msg})
         top = bytes(game.obs["tty_chars"][0]).decode("latin1")

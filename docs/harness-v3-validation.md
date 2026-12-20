@@ -422,3 +422,51 @@ No change: `fight_M2` diagonally out of a doorway (3) works in NetHack (attacks 
 a door square with items (3) did not reproduce (replayed: it arrives). The leg template's list of known gaps was out of
 date (single-item pickup exists) and is corrected.
 
+## opus-g88 (revision 16)
+
+A lawful human Valkyrie on seed 88, 10 legs (reports in `runs/opus-g88-leg<N>-report.txt`). 724 moves, 6,568 turns,
+Dlvl 10, score 4,562. It prayed twice (a giant bat on Dlvl 5, a Woodland-elf on Dlvl 7), lost its helm and two wands
+of speed monster to a nymph, put on the elf's mithril-coat (cursed -4), failed an Excalibur dip on Dlvl 7, and cleared
+a treasure zoo on Dlvl 9 from its doorways to reach XL 7. On Dlvl 10 the fourth dip in a second fountain brought out
+five water moccasins. Standing in a corner at AC 5 it fell from 62 HP to 10 in four moves; prayer needed 8 or less,
+and a snake that had been hiding under a corpse joined in for the last three bites. It is the second game lost to an
+Excalibur dip (`opus-g76`: a water demon).
+
+| Problem (legs) | Revision 17 |
+|---|---|
+| `dip_for_excalibur` listed its risks without odds and called prayer a fallback (9, 10, the death) | NetHack's numbers (fountain.c): 1 in 6 Excalibur; a failed dip rusts the sword a step; 2-6 water moccasins about 1 dip in 36 (1 in 18 once the sword is thoroughly rusty, as it was); a water demon half as often; and that a pack is a fight to the death under about 80 HP because prayer waits for 1/7 HP. A nymph is not a dip result and is no longer listed |
+| "A feeling of loss" read as a curse; a dip with "(no message)" (9) | both explained in the result (replayed: moves 716-718) |
+| Nothing said why Elbereth was missing on the fountain, or where to stand (10) | NOT OFFERED NOW explains it; a CROWDED line names the nearest doorway or corridor square fewer monsters can reach (replayed at move 721: the open door 2 north, 1 west, 3 steps) |
+| A fifth snake hidden under a corpse (10) | snakes tagged HIDES UNDER ITEMS; a line after "was hidden under"; `fight_` stops on it |
+| No `read_H` for the unknown scroll, unknown potions only below 1/3 HP (10) | both offered as gambles at half HP with two or more monsters on you and no prayer (replayed at move 721) |
+| "(the item is no longer here: a pet or a monster must have taken it)" after picking up gold or a thrown dagger on arrival (1, 2, 4, 5, 7: 13 times) | not said when the walk picked something up (replayed at move 10) |
+| Raw "--More--" in results (2, 3; 50 results); a "Call a scroll labeled ..." prompt left in the result (4, 7) | removed (replayed at move 294) |
+| The nymph's thefts cut off mid-word at 400 characters (5) | up to about 900 characters, cut between messages, the end kept |
+| `descend` and `goto_downstairs` offered in a pit, then refused (2) | the pit flag was cleared when the walk that fell in ended on a new square: now kept (replayed at move 147) |
+| The rock trap that went off was not in KNOWN TRAPS (1) | listed as "a trap that went off" |
+| `explore_1` into a potion shop past its shopkeeper; `search_hidden` withheld meanwhile (4) | the shop's squares were filled in once, from the first look through the door: now every view (replayed at move 268: no target, `search_hidden` offered) |
+| The corridor toward two rats was not a target; the square beside it was (1) | of two exits equally near, the one facing more unexplored squares is kept (replayed at move 49: "1 east") |
+| "No unexplored exits left: hidden passages likely" with a lynx on the zoo's east doorway (9) | the doorway is named with the monster on it (replayed at move 656) |
+| `explore_2` walked into the zoo's doorway next to its sleepers (8) | an exit whose way passes within 2 squares of a hostile says so, and a level with a treasure zoo gets a line on how to fight it (replayed at move 580) |
+| `rest_full` withheld with zoo monsters in view, without a reason (8) | NOT OFFERED NOW names the monster within 6 squares that may be awake (replayed at move 588) |
+| No zap at yourself: two wands of speed monster went unused, then to the nymph (2) | `zap_<l>_at_self` for a wand identified or engrave-tested as speed monster (replayed at move 100) |
+| A gas spore 2 squares away in a dark corridor could not be thrown at (2, 3) | `throw_<l>_<direction>` at a slow monster seen in that line in the last 3 moves (replayed at move 105) |
+| About 50 `search_here` calls to wait for the dip (6) | `wait_long`: up to 200 turns, with the usual interrupts; the dip's reason gives the turn prayer is safe |
+| `explore_N` stopped at every gold pickup (8); walks stopped for a mold already seen (4) | pickup messages don't stop a walk; a monster that can't move, where it was seen before, is not new |
+| `wear_w` put on a cursed -4 mithril-coat without a warning (5) | armor not known to be uncursed says so, with the 1-in-10 odds |
+| `flee` offered against faster monsters (3) | still offered (stairs may be next to you), but says when every monster near is faster |
+| `fight_` stopped on "You feel more confident in your weapon skills" (6) | not a stop |
+| Only one of two daggers thrown at a red mold remembered (5, 7) | both are |
+
+No change: `fight_M1` at move 664 did stop on the kill (the jaguar's hits came in the same turn); the corridor squares
+at moves 709-711 had been walked before, and a hidden door at their end needed searching (`search_hidden` is withheld
+while other exits are known); the red mold's level 1 is NetHack 3.6's own figure; a rotten food ration can't be told
+in advance; a floating eye that leaves no corpse and darts that break are game behaviour.
+
+Not fixed: `rest_full` not stopping when the pet died (1); a boulder that won't move as a target, and no way to try
+it again later (1, 7); `search_hidden` choosing walls before the listed dead ends (4, the ranking problem from
+`opus-g85` and `opus-g86`); a doorway onto blank rock not listed as a spot to search (4); stale "You see here" after
+a fight (6); `explore_auto` ending where it started and a locked door it doesn't name (6); "has not moved" for one of
+several monsters of a kind (8, they are tracked by name); rests on Elbereth ending each time a fleeing monster smudges
+it (8); a fleeing monster's messages while it is out of view (8); ENGRAVING HERE one move late after an attack that
+took no game turn (9); a stray ")" at the top left of the map after dipping (9).
