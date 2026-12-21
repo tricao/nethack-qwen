@@ -286,6 +286,7 @@ class Tracker:
     """Remembers things across steps that a single screen doesn't show."""
 
     stairs2 = True  # keep Mines and main-dungeon levels of the same depth apart (older games turn it on later)
+    food22 = False  # harness 3 rev 22: the FOOD line counts items, not inventory letters
     stairs3 = False  # harness 3 rev 16: forget every upstairs on a branch change; the first upstairs seen stay the main ones
     item2 = True  # remember an item under @ while standing still (older games turn it on later)
     safety = True  # hard safety rules (depth limit, healing prompt) and monster facts; off for the old setup
@@ -398,6 +399,13 @@ def food_text(obs, tracker):
     ate = getattr(tracker, "last_ate_turn", None)
     since = f"last ate about {turn - ate} turns ago" if ate is not None else "no meal seen yet"
     pack = f"{len(foods)} food item(s) in pack ({', '.join(foods)})" if foods else "NO food in pack"
+    if foods and getattr(tracker, "food22", False):
+        n = 0
+        for l, c, t in zip(obs["inv_letters"], obs["inv_oclasses"], obs["inv_strs"]):
+            if l and int(c) == FOOD_CLASS:
+                m = re.match(r"(\d+) ", bytes(t).decode("latin1"))
+                n += int(m.group(1)) if m else 1
+        pack = f"{n} food item(s) in pack (letters {', '.join(foods)})"
     tip = ""
     if tracker.corpse_here and hunger >= 1:
         tip = " | A corpse is here: if it's FRESH (just killed) and safe (lookup), eating it now saves your food."
@@ -1202,6 +1210,7 @@ class Session:
             self._rev, self._rev_from = HARNESS_REV, {}
             self.h3 = H3(self, harness3_rev or HARNESS3_REV)
             self.tracker.stairs3 = self.h3.rev >= 16
+            self.tracker.food22 = self.h3.rev >= 22
         # A harness v3 game can move to a newer revision mid-game: harness3_rev_from = {"21": 2400} means revision 21
         # from its 2401st move on (the moves before it replay at the revision they were played with).
         self._h3_from = {int(k): v for k, v in (harness3_rev_from or {}).items()}
@@ -1250,6 +1259,7 @@ class Session:
                 if self.steps >= at and self.h3.rev < rev:
                     self.h3.rev = rev
                     tracker.stairs3 = rev >= 16
+                    tracker.food22 = rev >= 22
         screen = screen_text(game.obs)
         guard = 0
         while self._has_more(screen) and not game.done and guard < 20:

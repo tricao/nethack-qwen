@@ -630,3 +630,69 @@ for a cursed blindfold (3); explore walking onto unseen trap doors and teleport 
 no wrest action (21, 24); shapeshifters shown under changing names (27, 28); a misspelled Elbereth not retried
 with a monster adjacent (28, 30); stale ENGRAVING HERE after attacking from it (22, 27, 28).
 
+## opus-g93 and the end of opus-g92 (revision 21)
+
+`opus-g93`: a lawful human Valkyrie on seed 93, 11 legs. 816 moves, 7,837 turns, Dlvl 7, score 1,870. It spent 90
+moves finding Dlvl 1's hidden downstairs, lost its long sword, dagger, helm and spellbook to a water nymph on Dlvl 6,
+caught lycanthropy twice, and was penned on an Elbereth square beside a throne-room mob on Dlvl 7 until its food ran
+out. Fainting, 174 turns after a prayer, it was offered `pray` as the only action ("works about 6 times in 10...
+prayer is safe now"). The prayer failed; `pray` stayed the only action for three more moves, and the god's minion
+killed it while it prayed.
+
+`opus-g92` (legs 31-34, on revision 21 from move 2,400): the throne vanished after one sit with no wish. It died on
+Dlvl 24 at turn 20,398, move 2,710, score 90,275 (the highest so far): starving, it prayed at "about 9 times in 10",
+the prayer failed, and a revived troll killed it.
+
+| Problem (legs) | Revision 22 |
+|---|---|
+| `pray` offered, as the only action, after a prayer answered in anger (g93 11; g92 34) | never offered again once the god is angry, with the reason; the Prayer line says so (replayed at g93 move 813: after the failed prayer every other action is offered and `pray` is not) |
+| "about 6 times in 10" for a prayer 0-300 turns after the last (g93 7, 11; g92 34) | NetHack's own odds: 1 in 4 at once, 4 in 10 at 100 turns, half at 200, 2 in 3 at 300 |
+| Starving left `pray` alone "because prayer is safe now" when it was a gamble (g93 11) | only when prayer is safe |
+| Just-killed corpses "age unknown" while hungry (g93 6, 9, 10; also g92) | a monster killed in `fight_` dates its corpse on its square (not confirmed on a replay: the corpse was not in view afterwards) |
+| `sit_on_throne` still offered after the throne vanished (g92 31) | forgotten |
+| "AN UNSEEN MONSTER is on you" with it 3 squares away (g93 4; g92 32, 33) | only when adjacent |
+
+The 9-in-10 figure that `opus-g92` relied on at 614 turns is what NetHack's timeout gives (0.89 in a simulation);
+that failure was the one in ten, or Luck lowered by an angered peaceful (not tracked).
+
+### Second pass: the rest of both games' reports (still revision 22)
+
+The owner asked for every reported problem to be fixed before the next game. Replays below are on the games' own
+moves with the revision switched at that move.
+
+| Problem (legs) | Revision 22 | Checked |
+|---|---|---|
+| Results that didn't match the status line while blind: "rested 7 turns, HP 69" then 29; a `fight_` stop line at 42 with the status at 21 (g92 31, 34) | the view looked at the floor with `:` on every move, and blind that means feeling the floor, which takes a game turn of attacks. Blind, the view no longer looks; `feel_here` does it on request and ON THIS SQUARE keeps what was felt | replayed at g92 moves 2411 and 2708: result and status agree |
+| Monsters that flee, shoot or hit unseen are not in the list (g92 31, 32, 33; g93 10) | a line names every monster the last messages mention that the list lacks, and an unseen "It" that hit you | line seen in scripted games only |
+| An invisible monster listed without the word (g92 31, 32) | marked INVISIBLE for 60 moves after a message says so | not replayed |
+| `search_hidden` searching walls beside the dead end it lists (g93 1) | a walk to it that was interrupted put it on a 40-move "try elsewhere" list; now 6 moves, and NAVIGATION leaves out a spot while it is skipped | cause found by replay at g93 moves 47 and 95; the new timing not replayed |
+| A dead end given up after 15 turns; the door was found 3 turns later (g93 2) | dead ends get 30 turns in one action and stay first until then | not replayed |
+| Walks and searches stopped by a gas spore next to you (g93 4) | a gas spore stops neither | replayed at g93 move 293: `goto_downstairs` arrives |
+| No throw of the wielded dagger (g93 5, 7) | offered when it is the only dagger, with the cost | replayed at g93 move 352 |
+| Hand-thrown arrows "do little damage" (g93 8) | "mostly misses and does 1-3" | replayed at g93 move 352 |
+| A missed missile shown "under" its target, with a corpse's age (g93 4, 7; g92 32) | recorded only where it hit; a miss says it flew on | not replayed |
+| `approach_` walked into a nymph's reach (g93 5) | stops 2 squares from a thief | replayed at g93 move 381 |
+| Lycanthropy not shown; a prayer that only healed HP noted as a cure (g93 6) | its own line until "You feel purified"; the pray text says only the worst trouble is certain | line not replayed (the fever came before the switch) |
+| `fight_` went on through a wererat's change to rat form (g93 7) | stops, with the reason; also when put to sleep | replayed at g93 move 530 |
+| `fight_` lost 26 of 55 and 58 of 113 before the 60% line (g93 9; g92 33) | stops once a fight has cost a quarter of maximum HP | not replayed |
+| `fight_` and `zap_` offered while Overloaded (g93 7) | everything the game refuses is withheld from Overtaxed up, with a LOAD line | replayed at g93 move 482 |
+| `engrave_test_` for a wand known to be empty (g93 6, 9) | withheld | not replayed |
+| Unknown potions and scrolls never offered with monsters near (g93 9, 10; g92 31, 34) | offered unless a hostile is on you (or you stand on Elbereth); a reason whenever withheld, blindness included | reason lines replayed at g93 move 651 and g92 move 2708 |
+| A misspelled Elbereth not retried with a monster adjacent (g93 10) | one retry at 50%+ HP | not replayed |
+| Just-killed corpses "age unknown" (g93 6, 9, 10) | (first pass) | replayed at g93 move 437: the jackal corpse reads "fresh, died 6 turns ago" |
+| A raven killed blind dated 5,900 turns old (g92 32, 33) | a blind kill of a monster the list names dates its corpse | not confirmed: the replay diverges once blind views stop costing turns |
+| No hint to eat before praying for something else; no warning before fainting (g93 10; g92 34) | the pray text says prayer won't fix Hungry; a HUNGER line when Weak or Fainting | HUNGER line replayed at g92 move 2708 |
+| `pray` not offered at 5 of 55 HP, without a reason (g93 7) | the reason, with the real odds | not replayed |
+| Smaller: unknown amulets, troll corpses, attacking from Elbereth ("hypocrite"), blind walking | a warning each | not replayed |
+| Smaller: a pet's kill left in RECENTLY SEEN; a thrown dagger landing on your square not listed; "There is an open door here" from a square passed; FOOD counting letters; poisonous corpses offered when not hungry; `rest_full` advising Elbereth while on it; searches on Elbereth stopped by a far-off @ | fixed | not replayed |
+| Items under a pile's top item (g93 1, 4) | a pile you stood on is remembered and listed; ITEMS IN VIEW says a square shows only its top item (what lies under a pile never visited can't be known) | header replayed |
+
+Not fixed, and why: no action to walk to a chosen map square, and a boulder on the map's top row (g93 1: a design
+gap since `opus-g86`, not a quick change); `explore_2` reporting "arrived" short of its target and walking next to a
+gas spore (g93 2, 3: not reproduced); `explore_auto` missing after an unlock (g93 2: looked at, cause not found);
+no HITS HARD for an armed gnome lord (g93 4: the table has no entry for weapon damage on small monsters); a wand
+seen zapped by a monster still "could be anything" (g93 6); a zap that seemed to move the player (g93 7) and a
+hobgoblin's reported position (g93 8: neither reproduced); Aleax unknown to `lookup` and shown as another monster
+(g92 31: it copies your shape); a Nazgul's sleep breath stopping rests for a sleep-resistant player (g92 33:
+resistances are not tracked); no second engrave test on an engraved square (g92 32); the thrown-dagger "lost in
+water" case, which needs the terrain under a monster.
