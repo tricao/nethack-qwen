@@ -738,3 +738,48 @@ turn counters that don't advance for a fast character (17, 18, 22: that is the g
 Where game 94 stands: its only way down is the Dlvl 27 downstairs, which are under a boulder in a corner. Its wand of
 striking and wand of digging are both empty, so on revision 23 it can cross Medusa's water but cannot get back down
 to it.
+
+## opus-g95 (revision 23)
+
+`opus-g95`: a lawful human Valkyrie on seed 95, 9 legs. Dead on Dlvl 14 at move 660, turn 6,287, XP level 8, score
+7,261. It got Excalibur on the third dip, fell through a trap door to Dlvl 10, found a pick-axe and a magic marker,
+and reached Dlvl 14 at move 613. There a winged gargoyle took 44 HP in two rounds, an unseen monster's wand of
+lightning took 39 more and blinded it, and at HP 15/93 with a prayer unused for 5,200 turns the interface refused
+`pray` ("above 1/7 of your maximum (13)"). It swung once more and died.
+
+The refusal was wrong. NetHack 3.6's `critically_low_hp` (read in the NLE 1.3.0 source, `src/pray.c`) uses 1/5 of
+maximum HP at XP level 1-5, 1/6 at 6-13, 1/7 at 14-21, 1/8 at 22-29, with the maximum counted as at most 15 per
+level. The harness had used 1/7 for every character since revision 1. Replayed from move 659 on revision 24, `pray`
+is offered and the answer is "You feel much better": HP 93/93.
+
+| Problem (legs) | Revision 24 | Checked |
+|---|---|---|
+| `pray` refused at HP 15/93, XP level 8 (9) | the game's own low-HP rule; the Prayer line and the refusal show the exact number | replayed from move 659: `pray` offered, HP 15 to 93 |
+| HITS HARD "38 a turn" for a winged gargoyle that can do 48 a round at speed 15 (9); no figure for a large mimic (1) | a table built from the game's `monst.c`: all melee dice at their maximum, +8 per weapon attack, times speed over 12; shown from 15 a turn up | replayed at move 641: the gargoyle reads 60 |
+| `engrave_elbereth` refused in doorways, offered in some (1, 5, 7) | the game allows engraving in a doorway; the revision 7 rule is dropped (stairs, fountains and altars stay refused) | replayed at move 497: "Elbereth engraved" in a doorway |
+| `fight_M1` on a killer bee stopped after one swing with no reason (4) | found: "The killer bee stings!" matched the pattern for a kill | replayed at move 308: three swings and the kill |
+| Books dropped on an altar, and armor shed by a polymorph, not listed and no pick-up (4, 6) | found: the view looked at the floor only after stepping onto an item. It now looks after anything is dropped or falls off | replayed at move 287: both books listed with `pick_up_1`, `pick_up_2` |
+| `apply_v` (magic marker) answered "write on what?" by itself: "That is a silly thing to write on" (4, 5, 6, 7, 8) | `write_<scroll>` for the useful scroll types found in the game's discoveries list, written on an unlabeled scroll; plain `apply_` of a marker is gone | replayed at move 322: `write_enchant_armor` gave "C - a scroll of enchant armor" |
+| `dig_down` with another weapon in hand stopped at "In what direction do you want to dig?" (7, 8) | found: "You now wield a pick-axe.--More--" came first | replayed at move 512: dug for 3 turns |
+| No `drop_` for the pick-axe, so no shop could be entered (7, 8) | offered on a level with a known shop or a shopkeeper in view | replayed at move 560: `drop_J` offered |
+| `explore_1` listed in NAVIGATION but not offered (3, 8) | found: an `explore_1` that ended at a locked door was blocked by name for 5 moves (revision 23 fixed only the no-progress case) | replayed at move 229: offered |
+| No `@` on the map while invisible (6, 8) | drawn by the harness | replayed at move 433 |
+| A kobold form shown as "HP 1/1" with `pray` offered (6) | found: the form was read from the character's own map square, which is empty while invisible. Now also read from the status line's HD | replayed at move 474: the POLYMORPHED line shows, `pray` is not offered |
+| "Dlvl 4: downstairs FOUND" with only the Mines stairs known (3) | the line says only the Mines stairs are found | replayed at move 211 |
+| A hostile white unicorn with no warning for a lawful character (6) | tagged as your own alignment's unicorn: killing it costs 5 Luck | replayed at move 433 |
+| "SOMETHING OUT OF SIGHT IS SHOOTING" with the thrower listed (1) | not when the message names a listed monster (a pet stood in the line) | not replayed |
+| Smaller: `pick_up_all` on a cockatrice corpse without gloves (6), an acidic corpse unmarked (6), the rotten-food note on lizard corpses (5), unlabeled scrolls called unknown (5, 7), the mimic text promising a throw (1), no tag for monsters that hold on (1) | each changed | not replayed |
+
+Not fixed, and why: old unseen-monster marks listed as monsters while blind and left on the map afterwards (2: the
+game draws them; telling a stale mark from a live one needs its own bookkeeping); the identify menu answered by hand
+(2); `approach_` walking into a pet (3); no `approach_` at a monster 13 squares off (1); `search_hidden` saying
+"nothing found" after it found a door, and a dead end missing from its list (1, 4); an explosion listed as a trap
+that went off, and hallucinated item names kept after it ended (4); an eaten corpse and a picked-up pick-axe still
+listed where they lay (6, 7); a mummy's corpse dated as a gnome's (7); walks stopping at every step beside a
+monster that won't fight (6); a walk begun while blind runs until HP drops (9: that is the walk's stop rule); no
+action to throw a gem at a unicorn (7); `kick_door` offered with a shopkeeper on the level (1); `force_box` without
+the blade warning for Excalibur (3); the web listed twice and `explore_auto` not stopping on a scroll (8); the
+engraving text in the view differing from the message (9).
+
+Players sent two commands in one message in six of the nine legs, against the one-action rule; the template already
+forbids it.

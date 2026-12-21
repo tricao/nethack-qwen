@@ -22,7 +22,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 23  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 24  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -192,6 +192,19 @@ HARNESS3_REV = 23  # 2: flee stops when hit; Weak or worse with prayer safe offe
 #                      another branch is entered; dig_down with a mattock; diagonal attacks across doors are
 #                      counted; explosions are not breath; Mines' End and stairs-under-items hints; cursed
 #                      rings and spellbooks, healing at full HP, and descend under a boulder are withheld
+#                  24: from opus-g95 (dead on Dlvl 14 at move 660, score 7,261: a winged gargoyle, with pray
+#                      refused at HP 15/93): the low-HP line for prayer is NetHack 3.6's own (1/5 of maximum at
+#                      XL 1-5, 1/6 at 6-13, 1/7 at 14-21; the harness used 1/7 for everyone - prayed on the
+#                      replay, 15/93 became 93/93); HITS HARD figures come from the game's monster table (a
+#                      winged gargoyle read 38 for 60); Elbereth is offered in doorways (the game allows it);
+#                      "The killer bee stings!" no longer ends a fight as a kill; what you drop, or what falls
+#                      off you, is listed on your square; write_<scroll> for the magic marker (apply_ answered
+#                      "write on what?" wrongly); dig_down answers the direction question after "You now
+#                      wield"; drop_ for a pick-axe at a shop; explore_N not refused after a locked door; an
+#                      invisible character has its @ on the map and its polymorph is seen; "only the Mines
+#                      stairs found" in DUNGEON MEMORY; tags for grabbers and your own alignment's unicorn;
+#                      no "shooting from out of sight" when the thrower is listed; pick_up_all withheld on a
+#                      cockatrice corpse, acidic corpses marked, lizards and lichens never rot
 
 M1_POIS, M1_ACID, M1_NOHANDS, M1_CONCEAL = 0x10000000, 0x8000000, 0x2000, 0x80
 TOUCH_STONES = {"cockatrice", "chickatrice"}  # rev 7: walks keep a square away from these where they can
@@ -317,6 +330,87 @@ MAX_HIT = {"gray unicorn": 18, "white unicorn": 18, "black unicorn": 18, "soldie
            "Woodland-elf": 8, "Green-elf": 8, "Grey-elf": 8, "elf-lord": 16, "Elvenking": 16}
 
 
+# rev 24: from NetHack's own monst.c - the melee attack dice at their maximum, plus 8 for each weapon attack
+# (the old hand-made table had a winged gargoyle at 31 for 48, and no figure at all for most monsters)
+MAX_HIT24 = {
+    "Aleax": 32, "Angel": 32, "Arch Priest": 64, "Archon": 40, "Ashikaga Takauji": 52, "Asmodeus": 16,
+    "Baalzebub": 12, "Cerberus": 54, "Charon": 24, "Chromatic Dragon": 86, "Croesus": 48, "Cyclops": 92,
+    "Dark One": 32, "Death": 128, "Demogorgon": 16, "Dispater": 32, "Earendil": 16, "Elvenking": 32,
+    "Elwing": 16, "Famine": 128, "Geryon": 44, "Goblin King": 46, "Grand Master": 56, "Green-elf": 16,
+    "Grey-elf": 16, "High-elf": 16, "Hippocrates": 14, "Ixoth": 48, "Keystone Kop": 12, "King Arthur": 28,
+    "Kop Kaptain": 20, "Kop Lieutenant": 16, "Kop Sergeant": 14, "Lord Carnarvon": 14, "Lord Sato": 30,
+    "Lord Surtur": 68, "Master Assassin": 56, "Master Kaen": 68, "Master of Thieves": 48, "Medusa": 30,
+    "Minion of Huhetotl": 84, "Mordor orc": 14, "Nalzok": 84, "Nazgul": 12, "Neferet the Green": 14, "Norn": 30,
+    "Olog-hai": 54, "Orcus": 58, "Orion": 14, "Pelias": 14, "Pestilence": 128, "Scorpius": 28,
+    "Shaman Karnov": 16, "Thoth Amon": 18, "Twoflower": 28, "Uruk-hai": 16, "Vlad the Impaler": 40,
+    "Wizard of Yendor": 24, "Woodland-elf": 16, "Yeenoghu": 56, "abbot": 22, "acolyte": 14, "aligned priest": 52,
+    "ape": 12, "apprentice": 14, "arch-lich": 30, "archeologist": 28, "attendant": 14, "baby black dragon": 12,
+    "baby blue dragon": 12, "baby gray dragon": 12, "baby green dragon": 12, "baby orange dragon": 12,
+    "baby red dragon": 12, "baby shimmering dragon": 12, "baby silver dragon": 12, "baby white dragon": 12,
+    "baby yellow dragon": 12, "balrog": 72, "baluchitherium": 40, "barbarian": 28, "barbed devil": 28,
+    "barrow wight": 12, "beholder": 8, "black dragon": 32, "black naga": 12, "black pudding": 24,
+    "black unicorn": 18, "blue dragon": 32, "bone devil": 28, "bugbear": 16, "captain": 48,
+    "carnivorous ape": 16, "caveman": 16, "cavewoman": 16, "chameleon": 8, "chieftain": 14, "clay golem": 30,
+    "cobra": 8, "couatl": 19, "crocodile": 20, "demilich": 12, "disenchanter": 16, "djinni": 24,
+    "doppelganger": 20, "dwarf": 16, "dwarf king": 40, "dwarf lord": 32, "earth elemental": 24,
+    "electric eel": 24, "elf": 16, "elf mummy": 8, "elf-lord": 32, "ettin": 50, "ettin mummy": 24,
+    "ettin zombie": 20, "fire ant": 16, "fire elemental": 18, "fire giant": 28, "flesh golem": 32,
+    "forest centaur": 22, "frost giant": 32, "gargoyle": 32, "gelatinous cube": 8, "giant": 28,
+    "giant beetle": 18, "giant eel": 18, "giant mimic": 36, "giant mummy": 24, "giant spider": 8,
+    "giant zombie": 32, "glass golem": 32, "glass piercer": 24, "gnome": 14, "gnome king": 20, "gnome lord": 16,
+    "goblin": 12, "gold golem": 12, "golden naga": 12, "gray dragon": 32, "gray ooze": 16, "gray unicorn": 18,
+    "green dragon": 32, "gremlin": 16, "guard": 48, "guardian naga": 14, "guide": 14, "healer": 14,
+    "hell hound": 18, "hell hound pup": 12, "hezrou": 22, "high priest": 64, "hill giant": 24, "hill orc": 14,
+    "hobbit": 14, "hobgoblin": 14, "horse": 11, "human": 14, "human mummy": 16, "human zombie": 8, "hunter": 12,
+    "ice devil": 28, "ice troll": 44, "incubus": 16, "iron golem": 48, "iron piercer": 18, "jabberwock": 80,
+    "jaguar": 16, "jellyfish": 9, "ki-rin": 34, "knight": 28, "kobold": 12, "kobold lord": 16, "kraken": 48,
+    "large cat": 8, "large dog": 8, "large kobold": 14, "large mimic": 12, "leather golem": 12, "leocrotta": 36,
+    "lich": 10, "lieutenant": 40, "long worm": 8, "lynx": 18, "manes": 10, "marilith": 64, "master lich": 18,
+    "master mind flayer": 26, "mastodon": 64, "mind flayer": 18, "minotaur": 76, "monk": 16,
+    "mountain centaur": 30, "mumak": 60, "nalfeshnee": 16, "neanderthal": 16, "ninja": 32, "nurse": 12,
+    "ogre": 18, "ogre king": 23, "ogre lord": 20, "orange dragon": 32, "orc": 16, "orc-captain": 32,
+    "owlbear": 28, "page": 28, "panther": 22, "piranha": 12, "pit fiend": 40, "pit viper": 8,
+    "plains centaur": 20, "pony": 8, "priest": 14, "priestess": 14, "prisoner": 14, "purple worm": 16,
+    "python": 16, "quasit": 8, "queen bee": 8, "quivering blob": 8, "rabid rat": 8, "ranger": 12, "raven": 12,
+    "red dragon": 32, "red naga": 8, "rock piercer": 12, "rock troll": 54, "rogue": 28, "rope golem": 14,
+    "roshi": 32, "rothe": 14, "salamander": 60, "samurai": 32, "sandestin": 40, "sasquatch": 20, "scorpion": 8,
+    "sergeant": 20, "shade": 18, "shark": 30, "shimmering dragon": 32, "shopkeeper": 48, "silver dragon": 32,
+    "skeleton": 26, "small mimic": 12, "soldier": 16, "soldier ant": 20, "stalker": 16, "stone giant": 28,
+    "stone golem": 24, "storm giant": 32, "student": 14, "succubus": 25, "thug": 28, "tiger": 26, "titan": 24,
+    "titanothere": 16, "tourist": 28, "troll": 36, "umber hulk": 34, "valkyrie": 32, "vampire": 12,
+    "vampire lord": 16, "vampire mage": 24, "vorpal jabberwock": 120, "vrock": 30, "warg": 12, "warhorse": 14,
+    "warrior": 32, "watch captain": 40, "watchman": 16, "water demon": 17, "water elemental": 30,
+    "water troll": 52, "werejackal": 16, "wererat": 16, "werewolf": 16, "white dragon": 32, "white unicorn": 18,
+    "winged gargoyle": 48, "winter wolf": 12, "winter wolf cub": 8, "wizard": 14, "wolf": 8, "wood golem": 12,
+    "wumpus": 18, "xorn": 33, "yellow dragon": 32, "yeti": 16, "zruty": 42}
+GRABS24 = {
+    "carnivorous ape", "couatl", "electric eel", "giant eel", "giant mimic", "guardian naga", "kraken",
+    "large mimic", "lichen", "owlbear", "pit fiend", "python", "rope golem", "salamander", "violet fungus"}
+
+
+def low_hp(hp, maxhp, xl, rev):
+    """HP low enough to be a major trouble for prayer. Rev 24: NetHack 3.6's critically_low_hp - 1/5 of maximum at
+    XL 1-5, 1/6 at XL 6-13, 1/7 at 14-21, 1/8 at 22-29, with the maximum capped at 15 per level (the harness
+    used 1/7 for everyone: opus-g95 died at 15/93, XL 8, with pray refused; 1/6 of 93 is 15)."""
+    if rev < 24:
+        return hp <= 5 or hp * 7 <= maxhp
+    return hp <= 5 or hp * low_div(xl) <= min(maxhp, 15 * xl)
+
+
+def low_div(xl):
+    return 5 if xl <= 5 else 6 if xl <= 13 else 7 if xl <= 21 else 8 if xl <= 29 else 9
+
+
+def low_at(maxhp, xl):
+    return max(5, min(maxhp, 15 * xl) // low_div(xl))
+
+
+# rev 24: scrolls worth writing with a magic marker: (name, base ink cost, what it does)
+WRITABLE = (("enchant armor", 16, "+1 on one worn armor piece"), ("enchant weapon", 16, "+1 on the wielded weapon"),
+            ("remove curse", 16, "uncurses what you wear and wield"), ("teleportation", 20, "an escape"),
+            ("charging", 16, "refills a wand"), ("genocide", 30, "wipes out one kind of monster for good"),
+            ("identify", 14, "names an item"))
+UNICORN_OF = {1: "white unicorn", 0: "gray unicorn", -1: "black unicorn"}
 SEDUCE = {"incubus": "SEDUCES: takes off your armor piece by piece and may drain a level or energy - kill it at "
                      "range or fast; it is not after your HP",
           "succubus": "SEDUCES: takes off your armor piece by piece and may drain a level or energy - kill it at "
@@ -647,15 +741,21 @@ class H3:
             out.append("HER GAZE TURNS YOU TO STONE if you see her: never approach, attack or zap her unless you are "
                        "blind or have reflection (she looks like @ on the map)")
         if p is not None and self.rev >= 16 and (name in MAX_HIT or (self.rev >= 18 and name in MAX_HIT18)
-                                                 or (self.rev >= 20 and name in MAX_HIT20)):
+                                                 or (self.rev >= 20 and name in MAX_HIT20)
+                                                 or (self.rev >= 24 and name in MAX_HIT24)):
             bl = obs["blstats"]
             per_turn = MAX_HIT.get(name, MAX_HIT18.get(name, 0)) * max(p.mmove, 12) // (15 if self.fast else 12)
             if self.rev >= 19:
                 per_turn = self.max_round(m)
-            if per_turn * 10 >= int(bl[11]) * 3 or per_turn >= 25:
+            if (per_turn * 10 >= int(bl[11]) * 3 or per_turn >= 25) and (self.rev < 24 or per_turn >= 15):
                 out.append(f"HITS HARD: up to about {per_turn} HP per turn of yours (speed {p.mmove}"
                            + (", so it gets extra attacks" if p.mmove > (15 if self.fast else 12) else "")
                            + ") - don't melee it below that HP; fight it from stairs or at range")
+        if self.rev >= 24 and name in GRABS24 and name != "lichen":
+            out.append("HOLDS ON once it hits: you can't step or flee away from it until it is dead")
+        if self.rev >= 24 and name == UNICORN_OF.get(int(obs["blstats"][26]) if len(obs["blstats"]) > 26 else 9):
+            out.append("YOUR OWN ALIGNMENT'S UNICORN: killing it costs 5 Luck (prayers then fail for a long time) - "
+                       "don't fight it; leave the level or keep a wall between you, it rarely presses an attack")
         if p is not None:
             if p.mmove > 12:
                 out.append("FAST")
@@ -682,6 +782,8 @@ class H3:
         again for one that fights with a weapon (the dice don't include the weapon's own damage), and its speed
         against 12 - being fast yourself doesn't make its round smaller (a captain "up to 25" did 31 and 36)."""
         name, p = m["name"], m["p"]
+        if self.rev >= 24:
+            return MAX_HIT24.get(name, 0) * max(p.mmove, 12) // 12  # weapon damage is in the table already
         base = MAX_HIT.get(name, MAX_HIT18.get(name, 0))
         if self.rev >= 20:
             base = base or MAX_HIT20.get(name, 0)
@@ -771,7 +873,10 @@ class H3:
                     text += " (a TRAP went off on that square)"
                 if (xx, yy) in shop:
                     text += " (in a shop: for sale)"
-                if self.rev >= 14 and "strange object" in text:
+                if self.rev >= 24 and "strange object" in text:
+                    text += (" (often a MIMIC in disguise: it holds on to whoever touches it and hits for up to 12-20 "
+                             "a turn - don't walk into it below full HP)")
+                elif self.rev >= 14 and "strange object" in text:
                     text += " (often a MIMIC in disguise: don't walk into it; throw something at it first)"
                 out.append({"x": xx, "y": yy, "steps": dist.get((xx, yy)), "text": text, "dx": xx - x, "dy": yy - y})
         out.sort(key=lambda i: (i["steps"] is None, i["steps"] or 0, max(abs(i["dx"]), abs(i["dy"])), i["y"], i["x"]))
@@ -1022,7 +1127,8 @@ class H3:
                         and (depth, x, y) not in self.blocked)
         hit22 = self.rev >= 22 and re.search(r"You are hit by|hits you!", getattr(self, "last_msgs", "") or "")
         if tracker.item_here or self.elbereth_at == (depth, x, y) or unknown_here or hit22 or (
-                self.rev >= 22 and int(bl[25]) & nh.BL_MASK_BLIND):
+                self.rev >= 22 and int(bl[25]) & nh.BL_MASK_BLIND) or (
+                self.rev >= 24 and getattr(self, "dropped_at", None) == (depth, x, y)):
             self.look()
             obs = self.game.obs
         else:
@@ -1094,6 +1200,11 @@ class H3:
             if self.hero_form is None and form:
                 self.hero_form = form
             self.poly = form if form and form != self.hero_form and not self.engulfer(obs) else None
+            if self.rev >= 24 and self.poly is None and not form and re.search(
+                    r"\bHD:\d+", "\n".join(A.screen_text(obs).splitlines()[-2:])):
+                # rev 24: invisible, your square shows no monster picture: the status line's HD (for XP level) still
+                # says you are in another form (opus-g95, a kobold with "HP 1/1", was offered pray as if dying)
+                self.poly = getattr(self, "poly_msg", None) or "monster"
             for m in self.mons:
                 if m["status"] == "hostile" and not m.get("engulfer"):
                     self.recent[(depth, m["name"])] = (tracker.step, m["x"], m["y"])
@@ -1274,7 +1385,9 @@ class H3:
                     lines.append("A BREATH ATTACK hit you: breath travels in straight lines (rows, columns, "
                                  "diagonals) and bounces off walls - get out of line with the breather, or around a "
                                  "corner")
-                if shot and not any(m["status"] == "hostile" and (self.rev < 22 or m["dist"] == 1
+                named = re.findall(r"The ([\w' -]+?) (?:throws|shoots|fires|zaps|hurls)", self.last_msgs) \
+                    if self.rev >= 24 else []  # rev 24: the thrower was named and is in the list (a pet stood between)
+                if shot and not any(m["status"] == "hostile" and (self.rev < 22 or m["dist"] == 1 or m["name"] in named
                                                                   or self.in_line(obs, m)) for m in self.mons):
                     lines.append("SOMETHING OUT OF SIGHT IS SHOOTING OR THROWING AT YOU: step out of its line "
                                  "(around a corner) or toward where it came from")
@@ -1445,6 +1558,11 @@ class H3:
         lines = []
         for d in sorted(tracker.level_branch):
             found = "downstairs FOUND" if d in tracker.down_stairs else "downstairs not found"
+            if self.rev >= 24 and d in tracker.down_stairs and tracker.level_branch[d] == 0:
+                dests = tracker.stair_dest.get((0, d), {})
+                if "MINES" in str(dests.get(tracker.down_stairs[d], "")).upper():
+                    found = ("only the stairs down to the GNOMISH MINES found - the main downstairs is NOT found yet "
+                             "(descend goes to the Mines)")
             shops = tracker.shops.get(d)
             lines.append(f"  Dlvl {d} ({short.get(tracker.level_branch[d], 'branch')}): {found}"
                          + (f"; shops: {', '.join(sorted(shops))}" if shops else "")
@@ -1461,15 +1579,19 @@ class H3:
         if nxt:
             lines.append(f"  Experience: level {xl}, {xp} XP; level {xl + 1} at {nxt} XP")
         last = tracker.last_pray_turn
+        lowtxt = "HP 1/7 or less"
+        if self.rev >= 24:
+            lowtxt = (f"HP {low_at(int(bl[11]), xl)} or less - 1/{low_div(xl)} of your maximum at XP level {xl}"
+                      + (", counted as at most 15 per level" if int(bl[11]) > 15 * xl else ""))
         if self.rev >= 22 and getattr(self, "god_angry", None):
             lines.append(f"  Prayer: YOUR GOD IS ANGRY (last prayed on turn {last}; the answer was \"{self.god_angry}\"): "
                          "do NOT pray again - it fixes nothing and brings lightning or a hostile minion.")
         elif last < 0:
-            lines.append("  Prayer: not used yet" + (" - it should work when you are in real trouble (HP 1/7 or less, "
+            lines.append("  Prayer: not used yet" + (f" - it should work when you are in real trouble ({lowtxt}, "
                                                        "Weak)." if turn > 300 else f" - too early until about turn 300."))
         elif self.rev >= 9 and turn - last < 1000:
             lines.append(f"  Prayer: last prayed on turn {last} ({turn - last} turns ago) - "
-                         + ("in real trouble (HP 1/7 or less, Weak) it should work again from about turn "
+                         + (f"in real trouble ({lowtxt}, Weak) it should work again from about turn "
                             f"{last + 700}" if turn - last <= 700 else "in real trouble it will probably work (about 9 "
                             "times in 10)") + f"; for certain from about turn {last + 1000}.")
         elif turn - last < 1000:
@@ -1625,7 +1747,7 @@ class H3:
         bl = obs["blstats"]
         hp, maxhp, hunger, turn, cond = int(bl[10]), int(bl[11]), int(bl[21]), int(bl[20]), int(bl[25])
         certain_bits = nh.BL_MASK_STONE | nh.BL_MASK_SLIME | nh.BL_MASK_STRNGL | nh.BL_MASK_FOODPOIS | nh.BL_MASK_TERMILL
-        low = (hp <= 5 or hp * 7 <= maxhp) and not (self.rev >= 7 and self.poly)  # a form's HP running out isn't death
+        low = low_hp(hp, maxhp, int(bl[18]), self.rev) and not (self.rev >= 7 and self.poly)  # a form's HP running out isn't death
         major = low or hunger >= WEAK or tracker.lycanthrope or cond & certain_bits
         if self.rev >= 23 and self.cursed_lev(obs):
             major = True  # rev 23: stuck levitating is a major trouble (opus-g94 sat 250 moves with no pray offered)
@@ -1638,7 +1760,7 @@ class H3:
                                                  and not on_up and not A.healing_potion(obs))
         if turn < self.luck_bad_until:
             return certain
-        if self.rev >= 14 and low and hp * 7 <= maxhp and (last < 0 or turn - last > 300):
+        if self.rev >= 14 and low and (hp * 7 <= maxhp or self.rev >= 24) and (last < 0 or turn - last > 300):
             return True  # rev 14: near death, a prayer 300+ turns after the last one works more often than not
         return timeout_ok or certain
 
@@ -1689,17 +1811,19 @@ class H3:
         self.why = []  # rev 8: actions withheld now, and why
 
         # Emergencies first.
-        if self.rev >= 16 and hp * 3 < maxhp and not (hp <= 5 or hp * 7 <= maxhp) and not self.prayer_ok(obs, mons):
-            self.why.append(f"pray: HP {hp} is above 1/7 of your maximum ({maxhp // 7}), so your god doesn't see it as "
+        xl_ = int(bl[18])
+        frac = f"1/{low_div(xl_)}" if self.rev >= 24 else "1/7"
+        if self.rev >= 16 and hp * 3 < maxhp and not low_hp(hp, maxhp, xl_, self.rev) and not self.prayer_ok(obs, mons):
+            self.why.append(f"pray: HP {hp} is above {frac} of your maximum ({low_at(maxhp, xl_) if self.rev >= 24 else maxhp // 7}), so your god doesn't see it as "
                             "trouble and praying would anger him - retreat, quaff healing or write Elbereth instead")
         angry = self.rev >= 22 and getattr(self, "god_angry", None)
-        if angry and (hp * 7 <= maxhp or hp <= 5 or hunger >= WEAK):
+        if angry and (low_hp(hp, maxhp, xl_, self.rev) or hunger >= WEAK):
             self.why.append(f"pray: your god answered your last prayer in anger (\"{angry}\"): praying again now "
                             "brings lightning, a curse or a hostile minion and fixes nothing. It stays that way for "
                             "a long time (only a sacrifice at an altar of your god mends it sooner) - eat anything "
                             "you can find, flee, use Elbereth, potions and scrolls")
         if self.prayer_ok(obs, mons) and not angry:
-            acts["pray"] = "pray to your god (it fixes HP 1/7 or less, Weak hunger, illness, stoning, lycanthropy)"
+            acts["pray"] = f"pray to your god (it fixes HP {frac} or less, Weak hunger, illness, stoning, lycanthropy)"
             last, turn = tracker.last_pray_turn, int(bl[20])
             if self.rev >= 15 and last >= 0 and not self.pray_timeout_ok(turn):
                 odds = next(o for t_, o in (PRAY_ODDS22 if self.rev >= 22 else PRAY_ODDS) if turn - last <= t_)
@@ -1726,10 +1850,10 @@ class H3:
             if hunger == HUNGRY:
                 acts["pray"] += ("; you are also HUNGRY, which prayer does NOT fix (only Weak or worse): eat first if "
                                  "you can - after this prayer the next safe one is about 1000 turns away")
-            if tracker.lycanthrope and (hp * 7 <= maxhp or hp <= 5 or hunger >= WEAK):
+            if tracker.lycanthrope and (low_hp(hp, maxhp, xl_, self.rev) or hunger >= WEAK):
                 acts["pray"] += ("; with ordinary Luck a prayer fixes your worst trouble for sure but the others only "
                                  "about half the time: lycanthropy is cured only if you see \"You feel purified\"")
-        if self.rev >= 22 and "pray" not in acts and not angry and (hp <= 5 or hp * 7 <= maxhp) and not self.poly:
+        if self.rev >= 22 and "pray" not in acts and not angry and low_hp(hp, maxhp, xl_, self.rev) and not self.poly:
             last_, turn_ = tracker.last_pray_turn, int(bl[20])
             if last_ >= 0:
                 odds = next(o for t_, o in PRAY_ODDS22 if turn_ - last_ <= t_)
@@ -1763,6 +1887,10 @@ class H3:
         respects = [m for _, m in near6 if "IGNORES ELBERETH" not in self.tags(obs, m)]
         door_sq = self.rev >= 7 and (under in A.OPEN_DOORS | A.CLOSED_DOORS | {A.DOORWAY}
                                      or (x, y) in tracker.doors.get(depth, ()))
+        if self.rev >= 24:
+            # rev 24: NetHack does let you engrave in a doorway (tried on opus-g95's move 497: "Elbereth engraved");
+            # the rev 7 rule kept players off the best square to hold - one attacker at a time, and it respects Elbereth
+            door_sq = False
         if self.rev >= 8 and ((x, y) in tracker.all_down.get(depth, ()) or (x, y) in tracker.all_up.get(depth, ())
                               or (x, y) in (tracker.down_stairs.get(depth), tracker.up_stairs.get(depth))):
             door_sq = True  # rev 8: stairs learned from a message (under_me unknown): no engraving there either
@@ -1789,7 +1917,8 @@ class H3:
                                                  "up\" digging, \"bugs out\" fire, \"lightning arcs\" lightning...)")
         if self.rev >= 15 and "engrave_elbereth" not in acts and door_sq and (respects or not near6) \
                 and not on_elbereth:
-            self.why.append("engrave_elbereth: you can't engrave on a doorway or stairs - step off it first")
+            self.why.append("engrave_elbereth: you can't engrave on " + ("stairs" if self.rev >= 24 else "a doorway or stairs")
+                            + " - step off it first")
         elif self.rev >= 17 and "engrave_elbereth" not in acts and under in (27, 31) and respects and not on_elbereth:
             self.why.append("engrave_elbereth: you can't engrave on a fountain or an altar - it works on a plain "
                             "floor square next to it")
@@ -1998,7 +2127,10 @@ class H3:
                         break
                     if ok:
                         acts["eat_corpse_here"] = f"eat the {m.group(1)} corpse on this square" + (f" ({note})" if note else "")
-                        if self.rev >= 23:
+                        mp = _find(m.group(1)) if self.rev >= 24 else None
+                        if mp is not None and mp.mflags1 & M1_ACID:
+                            acts["eat_corpse_here"] += "; ACIDIC: eating it costs up to 15 HP (it does cure stoning)"
+                        if self.rev >= 23 and not (self.rev >= 24 and m.group(1) in ("lizard", "lichen")):
                             acts["eat_corpse_here"] += ("; any corpse, however fresh, is \"Rotten food!\" 1 time in 7 "
                                                         "(a short spell of confusion, blindness or passing out)")
                         break
@@ -2147,8 +2279,9 @@ class H3:
                     f"{18 if worn_out else 36} brings 2-6 WATER MOCCASINS out around you (speed 15, poisonous, each "
                     f"bite up to 6) - half as often a water demon. Count on about {3 if worn_out else 6} dips per "
                     "try. A snake pack is a fight to the death for a character under about 80 HP: you can't write "
-                    "Elbereth on a fountain, they are as fast as you, and prayer only works once HP is 1/7 or less "
-                    f"(yours: {maxhp // 7} of {maxhp}). Dip when you could win that fight, or with a doorway or "
+                    "Elbereth on a fountain, they are as fast as you, and prayer only works once HP is "
+                    + (f"1/{low_div(int(bl[18]))}" if self.rev >= 24 else "1/7") + " or less "
+                    f"(yours: {low_at(maxhp, int(bl[18])) if self.rev >= 24 else maxhp // 7} of {maxhp}). Dip when you could win that fight, or with a doorway or "
                     "stairs a step or two away")
         if (self.rev >= 8 and sword and under == 31 and int(bl[26]) == 1 and int(bl[18]) >= 5
                 and "dip_for_excalibur" not in acts):
@@ -2342,6 +2475,8 @@ class H3:
                     acts[f"unlock_door_{d}"] = f"unlock the locked door {d} with {key} (takes a few turns)"
         if self.rev >= 23:
             acts = self.rev23_actions(obs, acts, inv, hostile, adjacent)
+        if self.rev >= 24:
+            acts = self.rev24_actions(obs, acts, inv, hostile, adjacent)
         food = [t for t in self.here if (FOOD_RE12 if self.rev >= 12 else FOOD_RE).search(t)]
         if food and len(food) < len(self.here) and "pick_up_all" in acts:
             acts["pick_up_food"] = "pick up only the food here: " + "; ".join(food)[:100]
@@ -2438,6 +2573,97 @@ class H3:
                 break
         return (f"(pushed the boulder {n} square(s) {d}" + (f"; stopped: {why}" if why else "") + ") "
                 + " | ".join(msgs[-3:])).strip()
+
+    def rev24_actions(self, obs, acts, inv, hostile, adjacent):
+        """Rev 24 (from opus-g95): the magic marker, a pick-axe at a shop door, blank scrolls, cockatrice piles."""
+        bl = obs["blstats"]
+        x, y, depth = int(bl[0]), int(bl[1]), int(bl[12])
+        gloves = any(oc == nh.ARMOR_CLASS and "being worn" in t and armor_slot(t, self.rev) == "gloves" for _, oc, t in inv)
+        if "pick_up_all" in acts and not gloves and any(re.search(r"(cockatrice|chickatrice) corpse", t) for t in self.here):
+            del acts["pick_up_all"]
+            acts.pop("pick_up_food", None)
+            self.why.append("pick_up_all: a cockatrice corpse lies here and you wear no gloves - touching it turns "
+                            "you to stone; take the other things one at a time (pick_up_N)")
+        for l, oc, t in inv:
+            if oc == nh.SCROLL_CLASS and "unlabeled" in t and f"read_{l}" in acts:
+                del acts[f"read_{l}"]  # an unlabeled scroll is blank paper: reading it does nothing
+            if (oc == nh.TOOL_CLASS and any(k in t for k in DIGGERS) or "mattock" in t) and f"drop_{l}" not in acts \
+                    and (self.tracker.shops.get(depth) or any(m["name"] == "shopkeeper" for m in self.mons)) \
+                    and "cursed" not in t.replace("uncursed", ""):
+                acts[f"drop_{l}"] = (f"drop {l} - {t} (a shopkeeper lets nobody in with a pick-axe: leave it outside "
+                                     "the shop door, a few squares off, and pick it up afterwards)")
+        marker = next((l for l, oc, t in inv if oc == nh.TOOL_CLASS and "magic marker" in t), None)
+        if marker and f"apply_{marker}" in acts:
+            del acts[f"apply_{marker}"]  # the plain apply answered "write on what?" with the wrong thing every time
+            blank = next((l for l, oc, t in inv if oc == nh.SCROLL_CLASS and re.search(r"unlabeled|blank paper", t)
+                          and "cursed" not in t.replace("uncursed", "")), None)
+            cond = int(bl[25])
+            if not blank:
+                self.why.append("write_: the magic marker needs a blank (unlabeled) scroll to write on - none in the pack")
+            elif cond & (nh.BL_MASK_BLIND | nh.BL_MASK_CONF | nh.BL_MASK_STUN | nh.BL_MASK_HALLU) or adjacent \
+                    or self.nohands():
+                self.why.append("write_: not while blind, confused or with a monster next to you")
+            else:
+                known = self.known_scrolls()
+                for name, ink, what in WRITABLE:
+                    if name in known:
+                        acts[f"write_{name.replace(' ', '_')}"] = (
+                            f"write a scroll of {name} on a blank scroll with the magic marker ({what}; uses "
+                            f"{ink // 2}-{ink - 1} of the marker's ink, and fails with the scroll wasted if the ink "
+                            "runs out)")
+                rest = [n for n, _, _ in WRITABLE if n not in known]
+                if rest:
+                    self.why.append("write_: the marker writes surely only scroll types you have identified (so far: "
+                                    + (", ".join(sorted(known & {n for n, _, _ in WRITABLE})) or "none of the useful ones")
+                                    + "); not yet: " + ", ".join(rest))
+        return acts
+
+    def known_scrolls(self):
+        """Rev 24: scroll types the character has identified, from the game's discoveries list (\\ takes no game
+        time); asked again only when the inventory changes."""
+        game = self.game
+        key = bytes(game.obs["inv_strs"].tobytes())
+        cached = getattr(self, "_known_scrolls", None)
+        if cached and cached[0] == key:
+            return cached[1]
+        names = set()
+        game.press("\\")
+        for _ in range(8):
+            screen = A.screen_text(game.obs)
+            for mm in re.finditer(r"(?m)^\s*\*?\s*(?:scroll of )?([a-z ]+?) \(([A-Z ]+|unlabeled|stamped)\)\s*$", screen):
+                names.add(mm.group(1).strip())
+            if "--More--" in screen or re.search(r"\(\d+ of \d+\)", screen):
+                last = re.search(r"\((\d+) of (\d+)\)", screen)
+                if last and last.group(1) == last.group(2):
+                    game.press("\x1b")
+                    break
+                game.press(">" if last else "\r")
+                continue
+            break
+        if "--More--" in A.screen_text(game.obs) or re.search(r"\(\d+ of \d+\)|\(end\)", A.screen_text(game.obs)):
+            game.press("\x1b")
+        self._known_scrolls = (key, names)
+        return names
+
+    def write_scroll(self, name):
+        """Rev 24: apply the magic marker to a blank scroll and name the type."""
+        game = self.game
+        inv = self.inventory_items(game.obs)
+        marker = next(l for l, oc, t in inv if oc == nh.TOOL_CLASS and "magic marker" in t)
+        blank = next(l for l, oc, t in inv if oc == nh.SCROLL_CLASS and re.search(r"unlabeled|blank paper", t))
+        game.press("a")
+        game.press(marker)
+        top = A.screen_text(game.obs).splitlines()[0]
+        if "write on" in top:
+            game.press(blank)
+            top = A.screen_text(game.obs).splitlines()[0]
+        if "What type" in top:
+            for ch in name:
+                game.press(ch)
+            game.press("\r")
+        ok, m = self.settle()
+        self._known_scrolls = None
+        return " ".join(m) or "(no message)"
 
     def rev23_actions(self, obs, acts, inv, hostile, adjacent):
         """Rev 23 (from opus-g94): levitation, boulders, cursed things, straight walks."""
@@ -2606,6 +2832,8 @@ class H3:
                     game.press(">")
                 elif re.search(r"You are wielding|\[yn", top):
                     game.press("y")
+                elif self.rev >= 24 and "--More--" in A.screen_text(game.obs) and re.search(r"now wield", top):
+                    game.press("\r")  # rev 24: opus-g95's dig_down ended on the open direction question (twice)
                 else:
                     break
             ok, m = self.settle()
@@ -2962,6 +3190,8 @@ class H3:
             return self.engrave_test(action[len("engrave_test_"):]), None
         if action == "pick_up_food":
             return self.pick_up_food(), None
+        if self.rev >= 24 and action.startswith("write_"):
+            return self.write_scroll(action[6:].replace("_", " ")), None
         m = re.fullmatch(r"pick_up_(\d+)" if self.rev >= 18 else r"pick_up_(\d)", action)
         if m and self.rev >= 13:
             r = self.pick_up_one(self.desc[action][len("pick up only "):])
@@ -3582,8 +3812,9 @@ class H3:
             bl = game.obs["blstats"]
             hp = int(bl[10])
             biggest = max(biggest, hp_before - hp)
-            if (int(bl[0]), int(bl[1])) != (x, y) or any(re.search(r"\b(kill|destroy)", t) for t in m):
-                break
+            if (int(bl[0]), int(bl[1])) != (x, y) or any(re.search(
+                    r"\b(kill|destroy)(s|ed)?\b" if self.rev >= 24 else r"\b(kill|destroy)", t) for t in m):
+                break  # (rev 24: "The killer bee stings!" is not a kill - every fight with one ended after one swing)
             weak = (self.rev >= 8 and mon["p"] is not None and mon["p"].mlevel <= (5 if self.rev >= 9 else 3)
                     and mon["name"] not in MULTI_ATTACK and not mon["p"].mflags1 & M1_POIS
                     and mon["name"] not in EXPLODES and (self.rev < 9 or mon["p"].mmove <= 12))
@@ -3620,7 +3851,8 @@ class H3:
                                                 "it called other animals to help" if "summons" in turned else
                                                 "you were asleep or frozen for a while and it kept hitting") + ")")
                     break
-            if self.rev >= 16 and (mon["name"] in MAX_HIT or (self.rev >= 20 and mon["name"] in MAX_HIT20)) \
+            if self.rev >= 16 and (mon["name"] in MAX_HIT or (self.rev >= 20 and mon["name"] in MAX_HIT20)
+                                   or (self.rev >= 24 and MAX_HIT24.get(mon["name"], 0) >= 15)) \
                     and mon["p"] is not None:
                 per_turn = MAX_HIT.get(mon["name"], 0) * max(mon["p"].mmove, 12) // (15 if self.fast else 12)
                 if self.rev >= 19:
@@ -3859,8 +4091,25 @@ class H3:
             head = "(engraving failed)"
         return head + (" " + " | ".join(msgs) if msgs else "")
 
+    def after24(self, msg):
+        m = re.search(r"You turn into an? ([^!.]+)[!.]", msg or "")
+        self._looked = None  # look at the square again after every action (two books dropped on an altar in one game
+        #                      turn were not listed: the rev 23 reset sat inside a branch that didn't always run)
+        if re.search(r"\b(You drop|lands on the altar|hits the altar|falls? (off|to the|around)|slips? (from|off)|"
+                     r"break out of)", msg or "") and not self.game.done:
+            # what you dropped (or what fell off you) lies on your own square: the view only looked at the floor
+            # after stepping onto an item, so books dropped on an altar and armor shed by a polymorph went unlisted
+            bl = self.game.obs["blstats"]
+            self.dropped_at = (int(bl[12]), int(bl[0]), int(bl[1]))
+        if m:
+            self.poly_msg = m.group(1).strip()
+        elif re.search(r"You return to \w+ form", msg or ""):
+            self.poly_msg = None
+
     def after(self, msg_text):
         """Bookkeeping after any action: corpses, Luck, #enhance."""
+        if self.rev >= 24:
+            self.after24(msg_text)
         game = self.game
         if game.done:
             return

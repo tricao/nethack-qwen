@@ -1326,6 +1326,15 @@ class Session:
         if self.h3 and self.h3.rev >= 11 and mode == "normal":
             # rev 11: the map's two bottom lines can lag a turn behind and cut the score off: STATUS has them all
             shown = "\n".join(screen.splitlines()[:-2])
+            if self.h3.rev >= 24:
+                # rev 24: an invisible character has no @ on the map: draw it (opus-g95 played 200 moves without one)
+                bl_ = obs["blstats"]
+                hx, hy = int(bl_[0]), int(bl_[1])
+                rows_ = shown.splitlines()
+                if hy + 1 < len(rows_) and not nh.glyph_is_monster(int(obs["glyphs"][hy, hx])):
+                    row = rows_[hy + 1].ljust(hx + 1)
+                    rows_[hy + 1] = row[:hx] + "@" + row[hx + 1:]
+                    shown = "\n".join(rows_)
         parts = [f"SCREEN:\n{shown}"]
         if self.basic:
             parts.append(f"WHAT IS NEXT TO YOU (@):\n{surroundings(obs)}")
@@ -1821,9 +1830,11 @@ class Session:
                 and int(game.obs["blstats"][20]) == turn_before \
                 and not (self.h3 and self.h3.rev >= 6 and not re.match(
                     r"(explore|goto|descend|approach|flee|kick_door|search_hidden|fight|open_door)", action)) \
-                and not (self.h3 and self.h3.rev >= 7 and re.search(r"^(fight|approach)|_[MIF]\d", action)):
+                and not (self.h3 and self.h3.rev >= 7 and re.search(r"^(fight|approach)|_[MIF]\d", action)) \
+                and not (self.h3 and self.h3.rev >= 24 and re.fullmatch(r"explore_\d+", action)):
             # (rev 7: M1, I1 and F1 name different things each move, and an attack by a fast character may take no
-            # game turn: neither means the action "did nothing")
+            # game turn: neither means the action "did nothing"; rev 24: nor does explore_N, whose number names another
+            # target next view - opus-g95's explore_1 at a locked door hid the next explore_1 for 5 moves)
             tracker.failed[action] = tracker.step  # did nothing (e.g. a mold blocks the only path): don't offer it again yet
         if (self.h3 and self.h3.rev >= 7 and action.startswith("move_") and after == before
                 and re.search(r"in vain|won't roll|Perhaps that's why|You try to move the boulder", msg)):
