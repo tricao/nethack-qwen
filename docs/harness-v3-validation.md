@@ -598,3 +598,35 @@ the first lycanthropy bite (12); no direction for an unseen shooter (3).
 The larger lesson is not a harness bug: at Dlvl 20 with 54-61 max HP and AC 4-6 the character was too weak for what
 lives there, and Medusa needs levitation or reflection found on the way down.
 
+## opus-g92 (revision 20)
+
+A lawful human Valkyrie on seed 92, 30 legs (reports in `runs/opus-g92-leg<N>-report.txt`): the first game to reach
+the relay's 30-leg limit alive. 2,400 moves, 18,561 turns, deepest Dlvl 24, score 82,724 (the highest so far; the
+depth record is still `opus-g89`, Dlvl 29). It was blind for 1,350 turns from a cursed blindfold, got Excalibur on
+Dlvl 7, bought splint mail, reached XL 12 with 113 max HP by Dlvl 21 and Dlvl 23 by move 890. Dlvl 24 is Medusa's
+level: it never found levitation, lost its silver dragon scales (reflection) to a destroy-armor spell, and spent
+1,500 moves on Dlvl 23 holding an Elbereth square against an Olog-hai, dragons, nagas and invisible casters.
+
+Revision 20 in play: the damage figures stopped fights against a mountain centaur and an ogre king; no report of
+the unseen-monster zap or the horn. A winged gargoyle tagged "38 per turn" cost 55 HP in one `fight_` (two rounds).
+
+| Problem (legs) | Revision 21 |
+|---|---|
+| No action to sit on the Dlvl 23 throne, the one chance of a wish for levitation (17, 19, 21, 22, 26, 29, 30) | `sit_on_throne`, with the odds (replayed at move 2400: it sits, the result is reported) |
+| `pick_up_<n>` stopped at 12 on piles of 13+ (19, 20) | up to 20 |
+| `zap_u_at_M1` offered for a wand of cancellation shown as (0:0) (29) | withheld |
+| A fire elemental: no warning that hitting it burns you, 66 and 45 HP lost (22, 23, 24) | tagged (replayed at move 1868); pyrolisk gaze and Nazgul breath tagged too (17, 22) |
+| `pick_up_2` offered a cockatrice corpse with no gloves (17) | withheld with the reason |
+
+Not fixed, most repeated first: "There are several/many objects here" with no ON THIS SQUARE list and no pick-up
+(5, 10, 15, 16, 18, 20, 21, 22, 24: not reproduced yet); monsters that hit, flee or shoot from dark squares or
+while you are blind are not in MONSTERS IN VIEW (3, 8, 10, 14, 15, 16, 17, 20, 21, 23, 24, 25, 26, 27, 30);
+`search_hidden` returning to the same walls (7, 9, 12, 13); `rest_full` and waits against Elbereth smudging (5, 9,
+27, 29); only the top item of a pile in ITEMS IN VIEW (6, 7, 18, 19); just-killed corpses "age unknown" (4, 5, 25);
+`fight_` running past 60% or a big hit (4, 9, 13, 18); `zap_<l>_at_self` for speed monster withheld without a
+reason when already fast (12, 14, 25); the Rogue level's dark rooms (11); explore and boulders (2, 11, 12, 17);
+one action per try in a pit or bear trap (2, 12); "Things that you feel here:" not read while blind (2); no prayer
+for a cursed blindfold (3); explore walking onto unseen trap doors and teleport traps (7, 8, 13); empty wands with
+no wrest action (21, 24); shapeshifters shown under changing names (27, 28); a misspelled Elbereth not retried
+with a monster adjacent (28, 30); stale ENGRAVING HERE after attacking from it (22, 27, 28).
+

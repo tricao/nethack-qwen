@@ -22,7 +22,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 20  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 21  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -157,6 +157,10 @@ HARNESS3_REV = 20  # 2: flee stops when hit; Weak or worse with prayer safe offe
 #                      monster's old corpse as fresh; "faded pall" and "coarse mantelet" are cloaks; fire and
 #                      frost horns are aimed at a monster; no dig_down in a doorway; escaping a pit clears the
 #                      pit line; a zap only says "gone" when no monster of that name is left in view
+#                  21: from opus-g92 (alive on Dlvl 23 after 2,400 moves, stuck above Medusa): sit_on_throne
+#                      (asked for in nine legs); pick_up_<n> up to 20; no zap at a monster with a wand shown as
+#                      (0:0); tags for fire elementals (hitting one burns you), pyrolisks and Nazgul; a
+#                      cockatrice corpse is not offered as a single pick-up without gloves
 
 M1_POIS, M1_ACID, M1_NOHANDS, M1_CONCEAL = 0x10000000, 0x8000000, 0x2000, 0x80
 TOUCH_STONES = {"cockatrice", "chickatrice"}  # rev 7: walks keep a square away from these where they can
@@ -279,6 +283,10 @@ SEDUCE = {"incubus": "SEDUCES: takes off your armor piece by piece and may drain
           "succubus": "SEDUCES: takes off your armor piece by piece and may drain a level or energy - kill it at "
                       "range or fast; it is not after your HP",
           "umber hulk": "ITS GAZE CONFUSES you when you see it (you then move and attack in random directions)"}
+TAGS21 = {"fire elemental": "HITTING IT BURNS YOU: each melee blow that lands costs you fire damage unless you resist "
+                            "fire (66 HP was lost to one this way) - zap or throw from a distance, or leave it",
+          "pyrolisk": "ITS GAZE BURNS your scrolls and potions (and you, unless you resist fire) - kill it at range",
+          "Nazgul": "BREATHES SLEEP GAS (you fall asleep unless you resist sleep) and drains levels"}
 MAX_HIT18 = {"warg": 16, "minotaur": 76, "zruty": 41, "mastodon": 64}
 MAX_HIT20 = {"plains centaur": 6, "forest centaur": 14, "mountain centaur": 22, "ogre": 10, "ogre lord": 12,
              "ogre king": 15, "black pudding": 24, "brown pudding": 4, "ochre jelly": 18, "stalker": 16,
@@ -585,6 +593,8 @@ class H3:
             out.append(STEALS[name])
         if self.rev >= 18 and name in SEDUCE:
             out.append(SEDUCE[name])
+        if self.rev >= 21 and name in TAGS21:
+            out.append(TAGS21[name])
         if name in EXPLODES and (self.rev >= 9 or "sphere" not in name):
             out.append(EXPLODES[name].replace(" (melee is fine)", "; meleeing it blinds you too" if self.rev < 18 else
                                               "; killing it in melee is safe (it explodes only as its own attack)")
@@ -1592,7 +1602,7 @@ class H3:
                 for i, m, d in in_line:
                     acts[f"apply_{l}_at_M{i}"] = (f"flash {l} - {t} at M{i} {m['name']} ({d}): blinds it for a while "
                                                   "(a blind monster can't find you; no use on eyeless ones)")
-            if oc == nh.WAND_CLASS:
+            if oc == nh.WAND_CLASS and not (self.rev >= 21 and "(0:0)" in t):
                 for i, m, d in in_line:
                     acts[f"zap_{l}_at_M{i}"] = (f"zap {l} - {t} at M{i} {m['name']} ({d})"
                                                 + ((f" (unidentified; engrave-test said: {self.wand_hints[wand_key(t)]})"
@@ -1725,7 +1735,13 @@ class H3:
             acts["pick_up_all"] = "pick up everything on this square: " + "; ".join(portable)[:120] + (
                 " (not the statue)" if len(portable) < len(self.here) else "")
             if self.rev >= 13 and len(portable) >= 2:
-                for i, t in enumerate(portable[:12 if self.rev >= 18 else 6], 1):
+                gloves = any(oc == nh.ARMOR_CLASS and "being worn" in t_ and armor_slot(t_, self.rev) == "gloves"
+                             for _, oc, t_ in inv)
+                for i, t in enumerate(portable[:20 if self.rev >= 21 else 12 if self.rev >= 18 else 6], 1):
+                    if self.rev >= 21 and re.search(r"(cockatrice|chickatrice) corpse", t) and not gloves:
+                        self.why.append(f"pick_up_{i}: touching a cockatrice corpse without gloves turns you to "
+                                        "stone (pick_up_all would take it too)")
+                        continue
                     acts[f"pick_up_{i}"] = f"pick up only {t}"
             if self.rev >= 12 and (x, y) in self.shop_squares(obs, depth):
                 acts["pick_up_all"] += (" - IN A SHOP: you must pay for all of it before leaving (drop_ gives "
@@ -2040,6 +2056,16 @@ class H3:
                 out["dig_down"] = (f"dig down with {pick[0]} - {pick[1]}: about 5 turns, then you fall to the level "
                                    "below (a way down without stairs, and an escape if nothing is hitting you); it "
                                    "wields the pick-axe, so wield your weapon again afterwards")
+        if self.rev >= 21 and (under == 29 or self.feat_mem.get((depth, x, y)) == "throne"):
+            if any(m["dist"] <= 2 for _, m in hostile):
+                self.why.append("sit_on_throne: not with a hostile monster within 2 squares")
+            else:
+                out["sit_on_throne"] = (
+                    "sit on the throne: one random result each time - about 1 in 13 each of a WISH (with Luck 0 or "
+                    "better), full healing, a map or see-invisible, genocide, identify; also possible are a shock "
+                    "(up to 30 HP), a lost point of an attribute, a court of monsters summoned around you, a random "
+                    "teleport, blindness or confusion, cursed items; often nothing. The throne may vanish after "
+                    "any result (1 in 3). Sit at full HP with an escape ready")
         if not hostile and int(bl[21]) < HUNGRY and "search_here" in acts:
             out["wait_long"] = ("wait where you stand for up to 200 turns (searching as you wait), e.g. until a prayer "
                                 "is safe again; stops as soon as anything happens and costs 200 turns of food")
@@ -2296,6 +2322,14 @@ class H3:
                                         "camera is out of charges)"), None
         if action == "dig_down" and self.rev >= 18:
             return self.dig_down(), None
+        if action == "sit_on_throne" and self.rev >= 21:
+            game.press(chr(nh.Command.SIT))
+            ok, msgs = self.settle()
+            if not ok:
+                top = A.screen_text(game.obs).splitlines()[0]
+                msgs.append(f"(the game is asking: {top.strip()} - answer it with the keys offered; for a wish, type "
+                            "the item, e.g. \"blessed ring of levitation\")")
+            return " | ".join(msgs) or "(you sit: nothing happens this time)", None
         m = re.fullmatch(r"(throw|zap)_(\w)_at_M(\d+)", action) or re.fullmatch(r"(fire)_at_M(\d+)", action)
         if m:
             kind = m.group(1)
