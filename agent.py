@@ -1185,7 +1185,8 @@ class Session:
     """One game plus everything the agent remembers about it. Shared by agent.py and play_cli.py."""
 
     def __init__(self, seed=None, basic=False, history_len=8, full_prompts=True, role=None, harness=1,
-                 harness_rev=HARNESS_REV, harness_rev_from=None, race=None, align=None, harness3_rev=None):
+                 harness_rev=HARNESS_REV, harness_rev_from=None, race=None, align=None, harness3_rev=None,
+                 harness3_rev_from=None):
         if harness >= 3:
             from harness3 import HARNESS3_REV as _H3REV
             gold_only = (harness3_rev or _H3REV) >= 11
@@ -1201,6 +1202,9 @@ class Session:
             self._rev, self._rev_from = HARNESS_REV, {}
             self.h3 = H3(self, harness3_rev or HARNESS3_REV)
             self.tracker.stairs3 = self.h3.rev >= 16
+        # A harness v3 game can move to a newer revision mid-game: harness3_rev_from = {"21": 2400} means revision 21
+        # from its 2401st move on (the moves before it replay at the revision they were played with).
+        self._h3_from = {int(k): v for k, v in (harness3_rev_from or {}).items()}
         self.game.on_move = lambda d, x, y: self.tracker.visited.setdefault(d, set()).add((x, y))
         self.basic = basic
         self.history_len = history_len
@@ -1241,6 +1245,11 @@ class Session:
     def observe(self):
         """Advance past --More--, then return the text the player sees (None if the game is over)."""
         game, tracker = self.game, self.tracker
+        if self.h3 is not None:
+            for rev, at in getattr(self, "_h3_from", {}).items():
+                if self.steps >= at and self.h3.rev < rev:
+                    self.h3.rev = rev
+                    tracker.stairs3 = rev >= 16
         screen = screen_text(game.obs)
         guard = 0
         while self._has_more(screen) and not game.done and guard < 20:
