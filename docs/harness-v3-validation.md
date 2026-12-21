@@ -696,3 +696,45 @@ hobgoblin's reported position (g93 8: neither reproduced); Aleax unknown to `loo
 (g92 31: it copies your shape); a Nazgul's sleep breath stopping rests for a sleep-resistant player (g92 33:
 resistances are not tracked); no second engrave test on an engraved square (g92 32); the thrown-dagger "lost in
 water" case, which needs the terrain under a monster.
+
+## opus-g94 (revision 22)
+
+`opus-g94`: a lawful human Valkyrie on seed 94, 30 legs (the relay's limit). Alive on Dlvl 27 at move 2,400, turn
+16,523, XP level 12, HP 85/85, AC -10, score 85,527; deepest Dlvl 28. It lost 150 moves to hidden stairs on Dlvl 1-3
+and a detour to Mines' End, dug down with a wand of digging, got Excalibur on the first dip, and reached Medusa's
+level (Dlvl 28) at move 1,905. There it put on an unknown ring that was a cursed ring of levitation: for 250 moves it
+could neither cross the water (no move onto water was offered) nor pray the curse off (`pray` was not offered).
+Once the ring was uncursed the interface still would not cross water, and back on Dlvl 27 a giant threw a boulder
+onto the downstairs.
+
+| Problem (legs) | Revision 23 | Checked |
+|---|---|---|
+| No move onto water while levitating (26-30) | with a levitation ring or boots worn, water and lava are floor for `move_`, `walk_`, `goto_` and explore; water is never itself an explore target | replayed from move 2,325: `goto_I3` and `explore_1` walk 10 squares across the water and the explore targets are the far shore |
+| No "Lev" in the view; `go_down_stairs`, `pick_up_all`, `eat_corpse_here` offered while levitating and failing (27-30) | a YOU ARE LEVITATING line; nothing that needs the floor is offered, with the reason; the item can't be taken off over water | replayed at move 2,325 |
+| `pray` not offered for a cursed ring of levitation (26-28) | it is a major trouble: offered when prayer is safe, and the text says so | not replayed |
+| "ACTED LAST MOVE BUT NOT IN THE MONSTER LIST" named the monster just killed (20 legs) | names the messages say died, exploded, fell or changed shape are left out, and dropped from RECENTLY SEEN | not replayed on a kill; scripted games only |
+| Elbereth shown intact after attacking from it; a corpse listed after it was eaten (6, 7, 15, 24, 25) | the floor is looked at again after every action (it was cached by game turn, and a fast character's kill takes none) | not replayed |
+| Bear trap: "caught" shown after "You finally wriggle free"; straight pulls count 1 time in 5 (2, 12) | the message is read; `pull_free` pulls diagonally until free | scripted game: free in 4 to 7 turns, flag cleared |
+| No way to push or break a boulder; a boulder on the stairs with `descend` still offered (2, 10, 11, 30) | `push_<direction>` keeps pushing; `zap_<wand>_<direction>` with striking or digging at an adjacent boulder; NAVIGATION names a boulder on the stairs and `descend` is withheld | replayed from move 2,400: the line, `push_south` and `zap_h_south` appear beside it. The zap said "Nothing happens": that wand of striking is empty, so this game's stairs stay blocked |
+| `explore_1` listed but "not allowed now" (12, 23, 24) | found: a failed `explore_1` blocked the name for 5 moves while the numbering moved on to another target. Not blocked by name any more | not replayed |
+| Minetown's shops and a Mines trap shown on main-dungeon Dlvl 7 and 11 (12, 14) | shops, traps, items, corpses and searched squares of a level are forgotten when the same Dlvl of another branch is entered | not replayed |
+| `dig_down` never offered with a dwarvish mattock (3, 5) | found: a mattock is a weapon, not a tool. Offered, with the shield off | not replayed |
+| CROWDED said "no diagonal attacks through a door" while monsters hit across one (14, 19, 20, 21) | doors no longer count as cover from diagonal attacks | not replayed |
+| A yellow light's explosion called a breath attack (7, 24) | its own line | not replayed |
+| No walk along an explored corridor: 25 and 50 single steps (10, 11) | `walk_<direction>` walks a straight line of 4 or more squares, offered in corridors and when there is no explore target | scripted games |
+| Mines' End not named; stairs under a gold pile searched for over 200 moves (9, 21) | a NAVIGATION line for each when no exits are left | scripted games (the items line) |
+| Smaller: `remove_` for a ring known to be cursed, `read_` for a cursed spellbook, `quaff_healing` at 83/85 HP, a throw that "hit" and "missed", the list of 12 monsters with no count of the rest, "prayer is safe now" beside "9 times in 10", fleeing advice from hallucinated speeds, a fresh corpse that was "Rotten food!" | withheld, reworded or explained | not replayed |
+
+Not fixed, and why: monsters remembered behind a closed door or in the dark are listed as if seen (15, 20, 23: the
+game's map does not tell the two apart; the list now says so when it is cut); `explore_N` going somewhere other than
+its listed target (13, 19, 20, 22, 23, 25: not reproduced); walks stopping on Minetown's background messages and on
+every food item (6, 7, 21); no throw or approach at a monster far down a corridor (1, 17); monsters that only water
+separates from you are tagged as threats and block `wait_long` (28); a large box lost from the view after its trap
+went off (16); statues not marked on the map (4); several `@` in Minetown (4); a monster's AC is its base AC, without
+the armor it wears (3); fleeing monsters are not marked (9); `kick_door` with no warning on arrival in Minetown (4);
+turn counters that don't advance for a fast character (17, 18, 22: that is the game); the identify menu (9); stale
+"You see here" and door messages after a walk (18, 21, 30).
+
+Where game 94 stands: its only way down is the Dlvl 27 downstairs, which are under a boulder in a corner. Its wand of
+striking and wand of digging are both empty, so on revision 23 it can cross Medusa's water but cannot get back down
+to it.

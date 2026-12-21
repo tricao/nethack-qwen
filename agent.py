@@ -286,6 +286,7 @@ class Tracker:
     """Remembers things across steps that a single screen doesn't show."""
 
     stairs2 = True  # keep Mines and main-dungeon levels of the same depth apart (older games turn it on later)
+    on_forget = None  # harness 3 rev 23: called with the depth whose remembered level belongs to another branch
     food22 = False  # harness 3 rev 22: the FOOD line counts items, not inventory letters
     stairs3 = False  # harness 3 rev 16: forget every upstairs on a branch change; the first upstairs seen stay the main ones
     item2 = True  # remember an item under @ while standing still (older games turn it on later)
@@ -338,6 +339,8 @@ class Tracker:
             self.bad_targets = {k for k in self.bad_targets if k[0] != depth}
             if self.prev_depth == depth:
                 self.prev_glyphs = None
+            if self.on_forget:
+                self.on_forget(depth)
         self.level_branch[depth] = branch
 
     def update(self, obs):
@@ -1833,7 +1836,10 @@ class Session:
             if not re.search(r"\b(hit|miss|bite|kill|attack|swap|destroy)", msg.lower()):
                 d = action.split("_", 1)[1] if action.startswith(("move_", "run_")) else None
                 g = int(obs["glyphs"][before[1] + DIRS[d][1], before[0] + DIRS[d][0]]) if d in DIRS else -1
-                if not (g >= 0 and (nh.glyph_is_monster(g) or nh.glyph_is_invisible(g))):  # attacking isn't "failing"
+                if self.h3 and self.h3.rev >= 23 and (action.startswith("explore_") or self.h3.bear_at):
+                    pass  # rev 23: explore_N names a different target each view (harness3 remembers the bad ones
+                    #       itself), and a pull at a bear trap is not a failed step
+                elif not (g >= 0 and (nh.glyph_is_monster(g) or nh.glyph_is_invisible(g))):  # attacking isn't "failing"
                     tracker.failed[action] = tracker.step
         return msg
 

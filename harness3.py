@@ -22,7 +22,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 22  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 23  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -179,6 +179,19 @@ HARNESS3_REV = 22  # 2: flee stops when hit; Weak or worse with prayer safe offe
 #                      missed missile is no longer "under" its target; unknown potions and scrolls are
 #                      offered unless a hostile is on you, with a reason when not; warnings for unknown
 #                      amulets, troll corpses, attacking from Elbereth; piles remembered; FOOD counts items
+#                  23: from opus-g94 (alive on Dlvl 27 after 30 legs and 2,400 moves, score 85,527; stuck on
+#                      Medusa's shore with a ring of levitation the interface would not use, then under a
+#                      boulder on the stairs): while a levitation item is worn water and lava count as floor
+#                      for steps, walks and exploring, with a status line and nothing offered that needs the
+#                      floor; a cursed levitation item is a prayer trouble; the "acted last move" line no
+#                      longer names what you just killed (20 legs); the floor is looked at again after every
+#                      action (a fast kill left a fought-on Elbereth and an eaten corpse on show); pull_free
+#                      for bear traps and the "wriggle free" message; push_ and zap_ at a boulder, a boulder
+#                      on the stairs is named; walk_<direction>; explore_N is no longer refused after another
+#                      target failed; a level's shops, traps and items are forgotten when the same Dlvl of
+#                      another branch is entered; dig_down with a mattock; diagonal attacks across doors are
+#                      counted; explosions are not breath; Mines' End and stairs-under-items hints; cursed
+#                      rings and spellbooks, healing at full HP, and descend under a boulder are withheld
 
 M1_POIS, M1_ACID, M1_NOHANDS, M1_CONCEAL = 0x10000000, 0x8000000, 0x2000, 0x80
 TOUCH_STONES = {"cockatrice", "chickatrice"}  # rev 7: walks keep a square away from these where they can
@@ -216,6 +229,8 @@ NEVER_EAT_WHY = {"chameleon": "polymorphs you", "bat": "stuns you", "giant bat":
 MISSILE = re.compile(r"\b(daggers?|knife|knives|stilettos?|athames?|scalpels?|spears?|javelins?|darts?|shuriken|"
                      r"throwing stars?|boomerangs?)\b")
 DIGGERS = ("pick-axe", "mattock", "broad pick")
+WET = (32, 34, 41)  # rev 23: pool or moat, lava, deep water
+LEV_WORN = re.compile(r"levitation.*\((on (left|right) hand|being worn)\)")
 ROUTINE = re.compile(r"^You hear|swap places|You stop\.  Your|in the way|Pardon me|^You (?:displace|stop)|"
                      r"^There is a (?:doorway|broken door|staircase|fountain|altar|sink|grave)|^You see no objects|"
                      r"^You (?:read|search)|^Something is written|^Elbereth|^The (?:door|drawbridge)|^Welcome to|"
@@ -449,6 +464,7 @@ class Watch:
 class H3:
     def __init__(self, sess, rev=HARNESS3_REV):
         self.s, self.rev = sess, rev
+        sess.tracker.on_forget = self.forget_level  # rev 23 (it checks the revision itself)
         self.corpses = {}        # (depth, x, y) -> (turn the monster died, corpse monster name)
         self.prev_mons = {}      # (depth, x, y) -> monster name seen there at the last view
         self.seen_piles = set()  # (depth, x, y) of item piles already reported
@@ -1054,7 +1070,10 @@ class H3:
                 rank = lambda m: (m["dist"] > 3, m["status"] == "tame", m["status"] == "peaceful",
                                   -(m["p"].mlevel if m["p"] is not None else 0), m["dist"])
                 keep = sorted(allm, key=rank)[:12]
+                self.more_mons = len(allm) - 12
                 allm = [m for m in allm if m in keep]
+            else:
+                self.more_mons = 0
             self.mons = allm
             if any(m["name"] == "Medusa" for m in allm) and not int(bl[25]) & nh.BL_MASK_HALLU:
                 self.medusa_depth = depth
@@ -1109,6 +1128,10 @@ class H3:
         lines = []
         if self.mons:
             lines.append("MONSTERS IN VIEW (nearest first; the ids are for this move only):")
+            if self.rev >= 23 and getattr(self, "more_mons", 0):
+                lines.append(f"  ({self.more_mons} more monsters are on the map and not listed: these 12 are the ones "
+                             "within 3 squares and then the highest-level ones. A monster shown behind a closed door "
+                             "or across a dark room may be remembered, not seen)")
             if self.rev >= 9 and int(bl[25]) & nh.BL_MASK_HALLU:
                 lines.append("  (you are HALLUCINATING: these names are made up, so speeds and dangers are unknown)")
             for i, m in enumerate(self.mons, 1):
@@ -1159,6 +1182,29 @@ class H3:
             if self.mons and self.mons[0].get("engulfer"):
                 lines.append(f"YOU ARE ENGULFED by the {self.mons[0]['name']}: attacking it (fight_M1) from inside is "
                              "the usual way out; it lets go after a while or when it dies")
+            if self.rev >= 23:
+                fl = self.floating(obs)
+                inv_ = self.inventory_items(obs)
+                if fl:
+                    lines.append("YOU ARE LEVITATING: you float over water, lava, pits and floor traps" + (
+                        ", and move_, walk_, goto_ and explore actions cross water like floor (water is drawn as })"
+                        if fl == 2 else " - but this levitation is TIMED (a potion or spell) and ends without warning: "
+                        "only single move_ steps cross water, so don't start over a wide stretch") +
+                        ". You can't pick up, eat from the floor, engrave, dig or go DOWN stairs until you take the "
+                        "item off - on solid ground only, never over water or lava")
+                else:
+                    lev = next(((l, t) for l, oc, t in inv_ if re.search(r"\b(ring|boots|potion) of levitation|"
+                                                                        r"levitation boots", t)
+                                and not re.search(r"\bcursed\b", t)), None)
+                    gl_ = obs["glyphs"]
+                    wet = lev and any(A.cmap_at(gl_, int(bl[0]) + dx, int(bl[1]) + dy) in WET
+                                      for dx in range(-8, 9) for dy in range(-4, 5)
+                                      if 0 <= int(bl[1]) + dy < gl_.shape[0] and 0 <= int(bl[0]) + dx < gl_.shape[1])
+                    if wet:
+                        lines.append(f"WATER is near and you carry {lev[0]} - {lev[1]}: wearing it lets you float "
+                                     "across (every walking action then treats water as floor). Take it off again "
+                                     "on solid ground to use downstairs or pick things up. On Medusa's level wear "
+                                     "a blindfold (or have reflection) BEFORE crossing: her gaze kills on sight")
             if self.rev >= 22:
                 unseen = self.unseen_actors(obs)
                 if unseen:
@@ -1202,7 +1248,10 @@ class H3:
                     if self.in_pit:
                         lines.append("YOU ARE IN A PIT: a move_ step starts climbing out (it takes a few turns)")
                     if self.rev >= 18 and self.bear_at == (int(bl[12]), int(bl[0]), int(bl[1])):
-                        lines.append("YOU ARE CAUGHT IN A BEAR TRAP: each move_ step is one try to pull free (often 5 "
+                        lines.append("YOU ARE CAUGHT IN A BEAR TRAP: pull_free keeps pulling diagonally until you "
+                                     "are out (a diagonal pull always counts; a straight move_ step counts only 1 time "
+                                     "in 5); no walk can start until then" if self.rev >= 23 else
+                                     "YOU ARE CAUGHT IN A BEAR TRAP: each move_ step is one try to pull free (often 5 "
                                      "or more tries); no walk can start until you are out")
                     if self.rev >= 10 and self.held:
                         water = self.water_near(obs)
@@ -1217,7 +1266,11 @@ class H3:
                         lines.append("A MIND FLAYER is on this level (psychic waves; they hurt when it locks on). It "
                                      "may be out of sight: its tentacles eat brains - kill it fast at range or leave "
                                      "the level")
-                if self.rev >= 14 and re.search(r"The blast of (\w+)|breathes (\w+)|blast of", self.last_msgs):
+                if self.rev >= 23 and re.search(r"explo", self.last_msgs) and "breathes" not in self.last_msgs:
+                    if re.search(r"You (are|seem) (caught in|blinded by) the .*explosion|explodes!", self.last_msgs):
+                        lines.append("AN EXPLOSION hit you (a light, a sphere or a gas spore blew up next to you: it "
+                                     "is gone now)")
+                elif self.rev >= 14 and re.search(r"The blast of (\w+)|breathes (\w+)|blast of", self.last_msgs):
                     lines.append("A BREATH ATTACK hit you: breath travels in straight lines (rows, columns, "
                                  "diagonals) and bounces off walls - get out of line with the breather, or around a "
                                  "corner")
@@ -1288,6 +1341,14 @@ class H3:
                             if self.engraving.strip().lower() == "elbereth" else ""))
         return ["\n".join(lines)]
 
+    def dead_names(self, text):
+        """Rev 23: monsters the messages say died, exploded, left the level or changed shape."""
+        dead = {n.strip() for n in re.findall(r"(?:kill|destroy)\w* (?:the |poor |it)?([A-Za-z' -]+?)[!.]", text)}
+        dead |= {n.strip() for n in re.findall(
+            r"[Tt]he ([a-z][a-zA-Z' -]+?) (?:is (?:killed|destroyed|caught in the|blown)|explodes|dies|turns to dust|"
+            r"falls through|falls into a hole|vanishes|disappears|turns into|suddenly disappears|is no more)", text)}
+        return dead
+
     def unseen_actors(self, obs):
         """Rev 22: monsters named in the last action's messages (fleeing, shooting, hitting) that the monster list
         does not show."""
@@ -1299,6 +1360,8 @@ class H3:
                  r"wields|picks up|reads|drinks|touches|grabs|claws|butts|strikes|escapes|is no longer|looks|flees")
         out, seen = [], set()
         text = self.last_msgs or ""
+        if self.rev >= 23:  # rev 23: not the monster you just killed (a false alarm in 20 of opus-g94's 30 legs)
+            shown = shown | self.dead_names(text)
         for inv_, name, verb in re.findall(rf"\b[Tt]he (invisible )?([a-z][a-zA-Z' -]{{1,30}}?) ({verbs})\b", text):
             name = name.strip()
             if _find(name) is None or name in shown or name in seen or PET_MSG.search(f"The {name} {verb}"):
@@ -1320,7 +1383,8 @@ class H3:
         door = self.blocks_diag(glyphs, depth, x, y)
         return [(x + dx, y + dy) for dx, dy, _ in A.DIRS.values()
                 if self.passable_at(glyphs, x + dx, y + dy) and not self.is_boulder(self.game.obs, x + dx, y + dy)
-                and not (dx and dy and (door or self.blocks_diag(glyphs, depth, x + dx, y + dy)))]
+                and not (self.rev < 23 and dx and dy and (door or self.blocks_diag(glyphs, depth, x + dx, y + dy)))]
+        # (rev 23: nothing can STEP diagonally through a door, but you and monsters do hit diagonally across one)
 
     def crowd_text(self, obs):
         """Rev 17: with two or more hostile movers on you, name the nearest square where fewer can reach you at once
@@ -1349,7 +1413,8 @@ class H3:
                 continue
             n = len(self.open_sides(glyphs, depth, sx, sy))
             if n < here and n <= 2 and (best is None or (n, d) < best[:2]):
-                best = (n, d, sx, sy, "open door (no diagonal attacks through a door)" if door else
+                best = (n, d, sx, sy, "open door" if door and self.rev >= 23 else
+                        "open door (no diagonal attacks through a door)" if door else
                         "doorway" if c == A.DOORWAY else "corridor square")
         if not best:
             return (f"CROWDED: {len(threats)} hostile monsters are {'within 2 squares of' if self.rev >= 19 else 'on'} you and {here} squares around you are open to "
@@ -1469,6 +1534,18 @@ class H3:
                          "passages elsewhere are possible too (search_hidden).")
         elif not stairs:
             lines.append("No unexplored exits left: hidden passages are likely (search_hidden).")
+            if self.rev >= 23:
+                if int(bl[23]) == 2 and depth >= 10:
+                    lines.append("This is probably MINES' END: the Gnomish Mines stop at their last level (Dlvl 10 to "
+                                 "13) with no stairs down. The main dungeon goes on from the level where you entered "
+                                 "the Mines (Dlvl 2 to 4): that level has a second downstairs")
+                gl_ = obs["glyphs"]
+                vis = tracker.visited.get(depth, ())
+                piles = sum(1 for yy, xx in zip(*((gl_ >= nh.GLYPH_OBJ_OFF) & (gl_ < nh.GLYPH_CMAP_OFF)).nonzero())
+                            if (int(xx), int(yy)) not in vis and not self.is_boulder(obs, int(xx), int(yy)))
+                if piles:
+                    lines.append(f"Stairs can lie UNDER an item or a gold pile ({piles} item square(s) on this level "
+                                 "you have not stood on): stepping onto them with goto_I costs less than searching")
             if self.rev >= 8:
                 ends = [sp for sp in self.hidden_spots3(obs) if sp[2] == "corridor dead end"
                         and not (self.rev >= 19 and tracker.searched.get((depth, sp[0], sp[1]), 0) >= (
@@ -1483,7 +1560,18 @@ class H3:
             if stuck:
                 lines.append("Boulders that would not move (something is behind them): "
                              + ", ".join(A.offset_text(bx - x, by - y) for bx, by in stuck[:3])
-                             + ". The way past them is closed from this side: look for another route.")
+                             + (". The way past them is closed from this side unless you break one: stand next "
+                                "to it and zap a wand of striking (it shatters) or digging at it - the zap action "
+                                "for that direction appears there - or look for another route." if self.rev >= 23
+                                else ". The way past them is closed from this side: look for another route."))
+        if self.rev >= 23:
+            for sx_, sy_ in sorted(set(tracker.all_down.get(depth, ())) | ({tracker.down_stairs[depth]}
+                                                                           if depth in tracker.down_stairs else set())):
+                if self.is_boulder(obs, sx_, sy_):
+                    lines.append(f"A BOULDER lies on the downstairs {A.offset_text(sx_ - x, sy_ - y)}: push it off "
+                                 "(stand next to it and use push_ or move_ toward it; it needs a free square behind), "
+                                 "or shatter it from the next square with a wand of striking or digging (the zap "
+                                 "action for that direction appears there). descend only works once it is gone")
         if self.rev >= 17 and any("zoo" in s_ for s_ in tracker.shops.get(depth, ())):
             lines.append("A TREASURE ZOO is on this level: a room packed with sleeping monsters lying on gold. They "
                          "wake a few at a time when you come near or fight. Don't walk in: stand in a corridor or a "
@@ -1539,6 +1627,8 @@ class H3:
         certain_bits = nh.BL_MASK_STONE | nh.BL_MASK_SLIME | nh.BL_MASK_STRNGL | nh.BL_MASK_FOODPOIS | nh.BL_MASK_TERMILL
         low = (hp <= 5 or hp * 7 <= maxhp) and not (self.rev >= 7 and self.poly)  # a form's HP running out isn't death
         major = low or hunger >= WEAK or tracker.lycanthrope or cond & certain_bits
+        if self.rev >= 23 and self.cursed_lev(obs):
+            major = True  # rev 23: stuck levitating is a major trouble (opus-g94 sat 250 moves with no pray offered)
         if not major:
             return False
         last = tracker.last_pray_turn
@@ -1551,6 +1641,9 @@ class H3:
         if self.rev >= 14 and low and hp * 7 <= maxhp and (last < 0 or turn - last > 300):
             return True  # rev 14: near death, a prayer 300+ turns after the last one works more often than not
         return timeout_ok or certain
+
+    def cursed_lev(self, obs):
+        return any(re.search(r"\bcursed\b", t) and LEV_WORN.search(t) for _, _, t in self.inventory_items(obs))
 
     def no_melee(self, obs, m):
         """Why m must not be meleed, or None (rev 10 also reads the lookup warning and the explosion tags)."""
@@ -1625,6 +1718,10 @@ class H3:
                 acts["pray"] += ("; you prayed only recently or your Luck is bad, so it will PROBABLY FAIL (and anger your god): offered "
                                  "only because you are likely to die otherwise - Elbereth, fleeing or a healing "
                                  "potion are better if you have them")
+        if self.rev >= 23 and "pray" in acts and self.cursed_lev(obs):
+            acts["pray"] += ("; it also lifts the curse on the levitation item that holds you in the air (a major "
+                             "trouble: with ordinary Luck your worst trouble is fixed for sure, the others about half "
+                             "the time - if the item is still cursed afterwards, pray again when it is safe)")
         if self.rev >= 22 and "pray" in acts:
             if hunger == HUNGRY:
                 acts["pray"] += ("; you are also HUNGRY, which prayer does NOT fix (only Weak or worse): eat first if "
@@ -1653,7 +1750,8 @@ class H3:
                             "upstairs (go_up_stairs is a separate choice). Useless against faster monsters")
             mine = (16 if self.fast else 12) * (3 if int(bl[22]) >= 1 else 4) // 4
             chasers = [m for _, m in hostile if m["dist"] <= 3 and m["p"] is not None and m["p"].mmove > 0]
-            if self.rev >= 17 and chasers and all(m["p"].mmove > mine for m in chasers):
+            if self.rev >= 17 and chasers and all(m["p"].mmove > mine for m in chasers) and not (
+                    self.rev >= 23 and cond & nh.BL_MASK_HALLU):
                 acts["flee"] = ("move away from the nearby monsters, toward the upstairs. EVERY monster near you is "
                                 "FASTER than you, so they keep up and hit you as you go: only worth it when stairs "
                                 "or a door are a step or two away")
@@ -1900,6 +1998,9 @@ class H3:
                         break
                     if ok:
                         acts["eat_corpse_here"] = f"eat the {m.group(1)} corpse on this square" + (f" ({note})" if note else "")
+                        if self.rev >= 23:
+                            acts["eat_corpse_here"] += ("; any corpse, however fresh, is \"Rotten food!\" 1 time in 7 "
+                                                        "(a short spell of confusion, blindness or passing out)")
                         break
             if hunger >= HUNGRY:
                 for l, oc, t in inv:
@@ -2080,7 +2181,8 @@ class H3:
         for d, (dx, dy, _) in A.DIRS.items():
             tx, ty = x + dx, y + dy
             c = A.cmap_at(glyphs, tx, ty)
-            if c in A.IMPASSABLE or not (0 <= ty < glyphs.shape[0] and 0 <= tx < glyphs.shape[1]):
+            if (c in A.IMPASSABLE and not (c in WET and self.floating(obs))) \
+                    or not (0 <= ty < glyphs.shape[0] and 0 <= tx < glyphs.shape[1]):
                 continue
             g = int(glyphs[ty, tx])
             if (nh.glyph_is_monster(g) and not nh.glyph_is_pet(g)) or nh.glyph_is_invisible(g):
@@ -2131,7 +2233,9 @@ class H3:
                 pass  # rev 22: a gamble is not "safe now": opus-g93 was left with pray alone, four times, and died
             else:
                 acts = {k: v for k, v in acts.items() if k == "pray" or k.startswith("eat")}
-                acts["pray"] += "; you are starving and prayer is safe now, so this or eating is the only choice"
+                acts["pray"] += ("; you are starving and prayer should work now (the Prayer line has the odds), so "
+                                 "this or eating is the only choice" if self.rev >= 23 else
+                                 "; you are starving and prayer is safe now, so this or eating is the only choice")
         if self.rev >= 9 and not (hunger >= WEAK and "pray" in acts and set(acts) <= {"pray"} | {
                 k for k in acts if k.startswith("eat")}):
             acts = self.rev9_actions(obs, acts, inv, hostile, adjacent, busy, under, on_elbereth)
@@ -2175,7 +2279,11 @@ class H3:
         if self.rev >= 18 and self.bear_at == (depth, x, y):
             for k in drop(r"^(goto_|explore_|descend$|search_hidden$|kick_door$|approach_|flee$)"):
                 del acts[k]
-            self.why.append("walking actions: a BEAR TRAP holds you - pull free with move_ steps first")
+            self.why.append("walking actions: a BEAR TRAP holds you - pull free with move_ steps first"
+                            if self.rev < 23 else "walking actions: a BEAR TRAP holds you - use pull_free first")
+            if self.rev >= 23:
+                acts["pull_free"] = ("pull out of the bear trap: repeats a diagonal pull (each one counts, 4 to 7 are "
+                                     "needed) until you are free or something happens")
         if "rest_full" not in acts and hp < maxhp:
             movers = [m for _, m in hostile if m["dist"] <= 6 and (m["p"] is None or m["p"].mmove >= SLOW)
                       and not (m["name"] == "unseen monster" and m["dist"] > 1) and self.still_for(m) < 5]
@@ -2232,9 +2340,173 @@ class H3:
                 if key and not (dx and dy) and (depth, x + dx, y + dy) in self.locked \
                         and A.cmap_at(glyphs, x + dx, y + dy) in A.CLOSED_DOORS:
                     acts[f"unlock_door_{d}"] = f"unlock the locked door {d} with {key} (takes a few turns)"
+        if self.rev >= 23:
+            acts = self.rev23_actions(obs, acts, inv, hostile, adjacent)
         food = [t for t in self.here if (FOOD_RE12 if self.rev >= 12 else FOOD_RE).search(t)]
-        if food and len(food) < len(self.here):
+        if food and len(food) < len(self.here) and "pick_up_all" in acts:
             acts["pick_up_food"] = "pick up only the food here: " + "; ".join(food)[:100]
+        return acts
+
+    def straight(self, obs, d):
+        """Rev 23: the squares you could walk in a straight line toward d (no monsters, boulders or door diagonals)."""
+        bl = obs["blstats"]
+        x, y, depth = int(bl[0]), int(bl[1]), int(bl[12])
+        glyphs = obs["glyphs"]
+        dx, dy, _ = A.DIRS[d]
+        H, W = glyphs.shape
+        out = []
+        cx, cy = x, y
+        while len(out) < 40:
+            nx, ny = cx + dx, cy + dy
+            if not (0 <= nx < W and 0 <= ny < H) or not self.passable_at(glyphs, nx, ny):
+                break
+            g = int(glyphs[ny, nx])
+            if nh.glyph_is_monster(g) or nh.glyph_is_invisible(g) or self.is_boulder(obs, nx, ny):
+                break
+            c = A.cmap_at(glyphs, nx, ny)
+            if c in A.CLOSED_DOORS or c in TRAPS or (depth, nx, ny) in self.trap_mem:
+                break
+            if dx and dy and (self.blocks_diag(glyphs, depth, cx, cy) or self.blocks_diag(glyphs, depth, nx, ny)):
+                break
+            out.append((nx, ny))
+            cx, cy = nx, ny
+        return out
+
+    def pull_free(self):
+        """Rev 23: pull diagonally out of a bear trap (a diagonal try always counts down; a straight one 1 in 5)."""
+        game = self.game
+        bl = game.obs["blstats"]
+        x, y, depth, t0 = int(bl[0]), int(bl[1]), int(bl[12]), int(bl[20])
+        glyphs = game.obs["glyphs"]
+        H, W = glyphs.shape
+        free = [(d, k) for d, (dx, dy, k) in A.DIRS.items() if dx and dy and 0 < x + dx < W - 1 and 0 < y + dy < H
+                and not nh.glyph_is_monster(int(glyphs[y + dy, x + dx]))
+                and not nh.glyph_is_invisible(int(glyphs[y + dy, x + dx]))]
+        if not free:
+            return "(a monster stands on every diagonal: fight it, or pull with a straight move_ step)"
+        free.sort(key=lambda dk: not self.passable_at(glyphs, x + A.DIRS[dk[0]][0], y + A.DIRS[dk[0]][1]))
+        key = free[0][1]
+        watch = Watch(self)
+        msgs, why, out = [], None, False
+        for _ in range(12):
+            game.press(key)
+            ok, m = self.settle()
+            msgs += m
+            b = game.obs["blstats"]
+            joined = " ".join(m)
+            if game.done or not ok:
+                break
+            if (int(b[0]), int(b[1])) != (x, y) or re.search(r"wriggle free|You (finally )?(pull|escape|free)", joined):
+                out = True
+                break
+            why = watch.check([t for t in m if not re.search(r"bear trap|You are caught|cannot pull", t)])
+            if why:
+                break
+        if out:
+            self.bear_at = None
+        return (("(free of the bear trap" if out else "(still caught") + f" after {int(game.obs['blstats'][20]) - t0} "
+                "turns" + (f"; stopped: {why}" if why else "") + ") " + " | ".join(msgs[-3:])).strip()
+
+    def push(self, d):
+        """Rev 23: push the boulder next to you along a line until it sticks, something happens or 20 squares."""
+        game = self.game
+        dx, dy, key = A.DIRS[d]
+        watch = Watch(self)
+        msgs, why, n = [], None, 0
+        while n < 20:
+            b = game.obs["blstats"]
+            x, y, depth = int(b[0]), int(b[1]), int(b[12])
+            if not self.is_boulder(game.obs, x + dx, y + dy):
+                why = "the boulder is gone from in front of you (it fell into a pit or water, or filled a hole)" if n \
+                    else "no boulder there"
+                break
+            game.press(key)
+            ok, m = self.settle()
+            msgs += m
+            b2 = game.obs["blstats"]
+            if game.done or not ok:
+                break
+            if (int(b2[0]), int(b2[1])) == (x, y):
+                if any(re.search(r"in vain|won't roll|Perhaps that's why|You try to move the boulder|stuck", t)
+                       for t in m):
+                    self.blocked.add((depth, x + dx, y + dy))
+                why = "it won't move any farther (another boulder, a wall or a monster is behind it)"
+                break
+            n += 1
+            why = watch.check([t for t in m if not re.search(r"boulder|With great effort", t)])
+            if why:
+                break
+        return (f"(pushed the boulder {n} square(s) {d}" + (f"; stopped: {why}" if why else "") + ") "
+                + " | ".join(msgs[-3:])).strip()
+
+    def rev23_actions(self, obs, acts, inv, hostile, adjacent):
+        """Rev 23 (from opus-g94): levitation, boulders, cursed things, straight walks."""
+        bl = obs["blstats"]
+        x, y, depth = int(bl[0]), int(bl[1]), int(bl[12])
+        hp, maxhp, cond = int(bl[10]), int(bl[11]), int(bl[25])
+        glyphs = obs["glyphs"]
+        under = self.tracker.under_me.get((depth, x, y))
+        drop = lambda pat: [k for k in acts if re.search(pat, k)]
+        fl = self.floating(obs)
+        if fl:
+            gone = drop(r"^(pick_up|eat_corpse_here$|loot$|force_box$|unlock_box$|descend$|go_down_stairs$|dig_down$|"
+                        r"sit_on_throne$|dip_for_excalibur$|engrave_|zap_\w_down$|feel_here$)")
+            for k in gone:
+                del acts[k]
+            self.why.append("picking up, eating from the floor, engraving, going DOWN stairs, digging down: you are "
+                            "LEVITATING and can't reach the floor - take the levitation item off first, on solid "
+                            "ground (going UP stairs works)")
+            if under in WET or (under is None and self.water_near(obs)):
+                for l, oc, t in inv:
+                    if LEV_WORN.search(t):
+                        for k in drop(rf"^(remove|take_off)_{re.escape(l)}$"):
+                            del acts[k]
+                        self.why.append(f"remove_{l}: you are over water or lava - taking it off here drops you in. "
+                                        "Do it on solid ground")
+        for l, oc, t in inv:
+            cursed = re.search(r"\bcursed\b", t)
+            if cursed and f"remove_{l}" in acts:
+                del acts[f"remove_{l}"]
+                self.why.append(f"remove_{l}: {t} is cursed and can't be taken off - a safe prayer, a scroll of "
+                                "remove curse or holy water lifts the curse")
+            if cursed and oc == nh.SPBOOK_CLASS and f"read_{l}" in acts:
+                del acts[f"read_{l}"]
+                acts[f"drop_{l}"] = f"drop {l} - {t} (reading a cursed spellbook always backfires)"
+        ds = self.tracker.down_stairs.get(depth)
+        if ds and self.is_boulder(obs, *ds) and "descend" in acts:
+            del acts["descend"]
+            self.why.append("descend: a boulder lies on the downstairs (see NAVIGATION); goto_downstairs walks up to it")
+        if "quaff_healing" in acts and hp * 10 >= maxhp * 9 and not cond & nh.BL_MASK_BLIND:
+            del acts["quaff_healing"]
+        if self.engulfer(obs) or self.nohands() or int(bl[22]) >= 4:
+            return acts
+        breakers = [(l, t) for l, oc, t in inv if oc == nh.WAND_CLASS and "(0:0)" not in t
+                    and (l, t) not in self.empty_wands and (
+                        re.search(r"wand of (striking|digging)", t)
+                        or self.wand_hints.get(wand_key(t)) in ("STRIKING", "DIGGING"))]
+        for d, (dx, dy, _) in A.DIRS.items():
+            bx, by = x + dx, y + dy
+            if not (0 <= by < glyphs.shape[0] and 0 <= bx < glyphs.shape[1]) or not self.is_boulder(obs, bx, by):
+                continue
+            stuck = (depth, bx, by) in self.blocked
+            if not stuck and f"move_{d}" in acts:
+                acts[f"push_{d}"] = (f"push the boulder {d} and keep pushing along that line (up to 20 squares) until "
+                                     "it sticks or something happens")
+            for l, t in breakers[:2]:
+                if f"zap_{l}_{d}" not in acts:
+                    acts[f"zap_{l}_{d}"] = (f"zap {l} - {t} at the boulder {d}: " + (
+                        "digging bores straight through it" if "digging" in t else
+                        "striking shatters it into rocks") + (" (this one would not be pushed)" if stuck else ""))
+            if stuck and not breakers:
+                self.why.append(f"the boulder {d} won't be pushed from here (something is behind it): a wand of "
+                                "striking or digging, a force bolt spell or a pick-axe gets through it; you can't "
+                                "squeeze past it with a full pack")
+        if not self.targets_now or under in A.CORRIDORS:
+            for d in A.DIRS:
+                line = self.straight(obs, d)
+                if len(line) >= 4 and not any(m["dist"] <= 2 for _, m in hostile):
+                    acts[f"walk_{d}"] = (f"walk {d} in a straight line, {len(line)} squares to where that line ends "
+                                         "(stops when something happens)")
         return acts
 
     def rev17_actions(self, obs, acts, inv, hostile):
@@ -2277,6 +2549,12 @@ class H3:
         under = self.tracker.under_me.get((depth, x, y))
         tr = self.tracker
         pick = next(((l, t) for l, oc, t in inv if oc == nh.TOOL_CLASS and any(k in t for k in DIGGERS)), None)
+        if self.rev >= 23 and not pick:  # rev 23: a dwarvish mattock is a weapon, and two-handed
+            pick = next(((l, t) for l, oc, t in inv if oc == nh.WEAPON_CLASS and "mattock" in t), None)
+            if pick and any(re.search(r"\bshield\b.*\(being worn\)", t) for _, _, t in inv):
+                self.why.append(f"dig_down: {pick[0]} - {pick[1]} digs down, but it is two-handed - take off your "
+                                "shield first (take_off_)")
+                pick = None
         if self.rev >= 18 and pick:
             castle = self.medusa_depth is not None and depth == self.medusa_depth + 1
             special = ((x, y) in tr.all_down.get(depth, ()) or (x, y) in tr.all_up.get(depth, ())
@@ -2304,7 +2582,9 @@ class H3:
                     "any result (1 in 3). Sit at full HP with an escape ready")
         if not hostile and int(bl[21]) < HUNGRY and "search_here" in acts:
             out["wait_long"] = ("wait where you stand for up to 200 turns (searching as you wait), e.g. until a prayer "
-                                "is safe again; stops as soon as anything happens and costs 200 turns of food")
+                                "is safe again; stops as soon as anything happens and costs 200 turns of food"
+                                + ("; monsters on OTHER levels don't move while you wait here (a level you leave is "
+                                   "frozen until you come back)" if self.rev >= 23 else ""))
         return out
 
     def dig_down(self):
@@ -2312,8 +2592,9 @@ class H3:
         game = self.game
         bl = game.obs["blstats"]
         depth, t0 = int(bl[12]), int(bl[20])
-        letter = next(l for l, oc, t in self.inventory_items(game.obs) if oc == nh.TOOL_CLASS
-                      and any(k in t for k in DIGGERS))
+        letter = next((l for l, oc, t in self.inventory_items(game.obs) if oc == nh.TOOL_CLASS
+                       and any(k in t for k in DIGGERS)), None) or next(
+            l for l, oc, t in self.inventory_items(game.obs) if oc == nh.WEAPON_CLASS and "mattock" in t)
         watch = Watch(self)
         msgs, why = [], None
         for _ in range(8):
@@ -2489,7 +2770,7 @@ class H3:
                 r, more = self.follow_on(watch)
                 msgs += more
             return ((r or "(arrived)") + " " + " | ".join(msgs[-4:])).strip(), None
-        m = re.fullmatch(r"zap_(\w)_(down|north|south|east|west)", action)
+        m = re.fullmatch(r"zap_(\w)_(down|north|south|east|west|northeast|northwest|southeast|southwest)", action)
         if m:
             game.press("z")
             game.press(m.group(1))
@@ -2499,6 +2780,8 @@ class H3:
             self.zap_dir = (">" if m.group(2) == "down" else A.DIRS[m.group(2)][2]) if self.rev >= 9 else None
             ok, msgs = self.settle()
             self.zap_dir = None
+            if self.rev >= 23 and ok:
+                msgs += self.clear_display()
             if self.rev >= 9:
                 self.note_zap(m.group(1), msgs)
                 if m.group(2) == "down" and any(re.search(r"dig a pit|too hard to dig|You loosen a rock", t)
@@ -2526,6 +2809,18 @@ class H3:
             return " | ".join(msgs) or "(thrown: no message - it flew on or landed out of sight)", None
         if action == "wait_long" and self.rev >= 17:
             return self.wait_long(), None
+        if action == "pull_free" and self.rev >= 23:
+            return self.pull_free(), None
+        m = re.fullmatch(r"push_(north|south|east|west|northeast|northwest|southeast|southwest)", action)
+        if m and self.rev >= 23:
+            return self.push(m.group(1)), None
+        m = re.fullmatch(r"walk_(north|south|east|west|northeast|northwest|southeast|southwest)", action)
+        if m and self.rev >= 23:
+            line = self.straight(game.obs, m.group(1))
+            if not line:
+                return "(nothing to walk along that way)", None
+            r, msgs = self.walk({line[-1]})
+            return ((r or "(arrived)") + " " + " | ".join(msgs[-4:])).strip(), None
         m = re.fullmatch(r"zap_(\w)_here", action)
         if m and self.rev >= 18:
             game.press("z")
@@ -2608,7 +2903,12 @@ class H3:
                         re.search(r"\bhits?\b|You (hit|strike)", t) for t in msgs)
                     wet = A.cmap_at(game.obs["glyphs"], target["x"], target["y"]) in (32, 34) or (
                         _txt(game.obs["screen_descriptions"][target["y"], target["x"]]) in ("water", "moat", "lava"))
-                    if missed or wet:
+                    both = self.rev >= 23 and any(re.search(r"\bhits?\b", t) for t in msgs) and any(
+                        re.search(r"\bmiss", t) for t in msgs)
+                    if both:  # rev 23: a volley of two: one hit and one missed
+                        msgs.append(f"(of the {what} thrown, what hit lies under the {target['name']} and what "
+                                    "missed flew on past it)")
+                    elif missed or wet:
                         slipped = True
                         msgs.append(f"(the {what} " + ("is probably lost in the water" if wet and not missed else
                                                        f"missed and flew on past the {target['name']}: it lies "
@@ -3584,10 +3884,13 @@ class H3:
                     self.rev >= 14 and re.search(r"You find an? [a-z ]+(trap|mine|board|hole)\b", joined)) and not fell:
                 self.trap_mem.add((depth, x, y))
             if self.rev >= 18:
-                if re.search(r"bear trap closes on your|You are caught in a bear trap|cannot pull your .* out of the "
-                             r"bear trap", joined):
+                if self.rev >= 23 and re.search(r"wriggle free|You are released|rips? (you )?free", joined):
+                    self.bear_at = None  # rev 23: free, even if the same action's earlier pulls said "caught"
+                elif re.search(r"bear trap closes on your|You are caught in a bear trap|cannot pull your .* out of the "
+                               r"bear trap", joined):
                     self.bear_at = (depth, x, y)
-                elif self.bear_at != (depth, x, y) or re.search(r"You (finally )?(pull|escape|free)", joined):
+                elif self.bear_at != (depth, x, y) or re.search(r"You (finally )?(pull|escape|free)", joined) or (
+                        self.rev >= 23 and re.search(r"wriggle free|You are released|rips? (you )?free", joined)):
                     self.bear_at = None
                 if re.search(r"You (kill|destroy) it!", joined):
                     shown = {m["name"] for m in self.scan_monsters(obs)}
@@ -3614,6 +3917,12 @@ class H3:
                     self.terrain_seen.clear()
             for name in re.findall(r"(?:kill|destroy)\w* (?:the |it)?([A-Za-z -]+?)!", joined):
                 self.recent.pop((depth, name.strip()), None)
+            if self.rev >= 23:
+                self._looked = None  # rev 23: look again after every action (a fast kill takes no game turn, so the
+                #                      engraving you fought on and the corpse you ate were shown as still there)
+                for name in self.dead_names(joined):
+                    self.recent.pop((depth, name), None)  # exploded lights and spheres, shapechangers, fallers
+                    self.still.pop((depth, name), None)
             if self.rev >= 22:
                 for name in re.findall(r"[Tt]he ([a-z][a-zA-Z' -]+?) is (?:killed|destroyed)", joined):
                     self.recent.pop((depth, name.strip()), None)  # killed by your pet or a trap
@@ -3768,11 +4077,47 @@ class H3:
                     self.rev >= 15 and (self.corpses.get((d, xx, yy), (None, None))[1] == name
                                         or name in self.corpse_hist.get((d, xx, yy), {})))}
 
+    def floating(self, obs=None):
+        """Rev 23: 0 not levitating, 2 levitating from a worn ring or boots (it lasts), 1 from anything else (a
+        potion or a spell: it ends without warning)."""
+        obs = obs or self.game.obs
+        if self.rev < 23 or not int(obs["blstats"][25]) & nh.BL_MASK_LEV:
+            return 0
+        key = obs["inv_strs"].tobytes()
+        if getattr(self, "_lev_key", None) != key:
+            self._lev_key = key
+            self._lev_worn = any(LEV_WORN.search(t) for _, _, t in self.inventory_items(obs))
+        return 2 if self._lev_worn else 1
+
+    def forget_level(self, depth):
+        """Rev 23: Dlvl N of the Mines and Dlvl N of the main dungeon are different levels. The tracker forgot the
+        old map on arrival, but shops, traps, items, corpses and searched squares stayed (opus-g94 saw Minetown's
+        shops and a Mines trap on main-dungeon levels)."""
+        if self.rev < 23:
+            return
+        tr = self.tracker
+        for obj, names in ((self, ("corpses", "prev_mons", "seen_piles", "locked", "blocked", "bad", "obj_mem",
+                                   "thrown_mem", "slow_mem", "closed_signs", "trap_mem", "trap_names", "bad_glyph",
+                                   "locked_box", "feat_mem", "obj_body", "corpse_hist", "i_marks", "fall_traps",
+                                   "recent", "still", "slowed", "pile_mem", "terrain_seen", "shop_sq", "no_dig",
+                                   "search_skip")),
+                           (tr, ("shops", "searched", "shop_sound"))):
+            for name in names:
+                v = getattr(obj, name, None)
+                hit = lambda k: k == depth or (isinstance(k, tuple) and k and k[0] == depth)
+                if isinstance(v, dict):
+                    for k in [k for k in v if hit(k)]:
+                        del v[k]
+                elif isinstance(v, set):
+                    v -= {k for k in v if hit(k)}
+
     def passable_at(self, glyphs, x, y):
         """A.passable_at, plus (rev 11) a square you have stood on that the map now shows as blank rock: the Rogue
         level and amnesia forget floor you walked."""
         if A.passable_at(glyphs, x, y):
             return True
+        if self.rev >= 23 and A.cmap_at(glyphs, x, y) in WET and self.floating() == 2:
+            return True  # rev 23: a worn levitation item carries you over water and lava
         return (self.rev >= 11 and A.cmap_at(glyphs, x, y) == 0
                 and (x, y) in self.tracker.visited.get(int(self.game.obs["blstats"][12]), ()))
 
@@ -4076,6 +4421,8 @@ class H3:
                 continue  # rev 9: not a way on, and walking into a shop to look around is pointless
             if self.rev >= 10 and (c in TRAPS or (depth, xx, yy) in self.trap_mem):
                 continue  # rev 10: a trap is never somewhere to explore
+            if self.rev >= 23 and c in WET:
+                continue  # rev 23: while levitating water is a way across, never a place to explore
             g_here = int(glyphs[yy, xx])
             if self.rev >= 8 and ((nh.glyph_is_monster(g_here) and not nh.glyph_is_pet(g_here))
                                   or nh.glyph_is_invisible(g_here)):
