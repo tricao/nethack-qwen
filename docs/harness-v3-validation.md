@@ -916,3 +916,41 @@ at 9 and 7 HP it would not have healed (the line at XP level 3 with 34 maximum H
 Not fixed: no action to throw food at a hostile pet-type animal (2); were-creatures' damage figure of 16 is their @
 form with a weapon, too high for the animal form (2); `explore_3` walked past a tripe ration (1); items diagonal to
 a door listed as 1 step (1); a shop without its shopkeeper in view not recognised (1).
+
+## opus-g100 (revision 28)
+
+`opus-g100`: a lawful human Valkyrie on seed 100, 21 legs. Dead on Dlvl 29 (the Castle) at move 1,664, turn 7,897,
+XP level 11, score 74,861: the third-highest score and equal to the depth record. It dug down from Dlvl 3 to the
+Castle with a pick-axe, killed Medusa blindfolded, and destroyed the drawbridge with a wand of striking. It then
+fought the garrison while floating over the moat on a ring of levitation; a soldier's wand of lightning destroyed
+the ring, it fell in, crawled out blind on the castle side, and was killed at 23 HP.
+
+The harness cost this game most at Medusa: revision 26 took the level above the Castle to be Medusa's. Here Medusa
+was on Dlvl 27 and the Castle on 29, so Dlvl 28, an ordinary maze, was explored blindfolded for about 150 moves
+(legs 16 to 19) and the Castle's upstairs were refused without a blindfold.
+
+| Problem (legs) | Revision 29 | Checked |
+|---|---|---|
+| Dlvl 28 called Medusa's level; Castle upstairs refused (16-20) | no inference from the Castle; the stairs are withheld only when the level above is Medusa's or unvisited | replayed at move 1,474 with Medusa's level set to 27 by hand: `go_up_stairs` is offered. A replay from before the Castle was first seen diverged, so the missing inference itself was not confirmed on game moves |
+| `fight_` stopped after every swing beside sleeping monsters, and its figure differed from TOGETHER (8, 12, 13) | the stop needs HP lost in that round; TOGETHER leaves out monsters still for 3 moves that did nothing | replayed at move 968: stops only after a bite, "this round cost 4 HP" |
+| Wearing armor reset "last ate" to 0 (1, 5, 11, 16, 17): a revision 27 slip | only "You finish eating" counts | replayed at move 36 |
+| Wrong POISONOUS BITE tags: homunculus, giant beetle; vampire bat missing (4, 9, 10, 12, 19) | the list is read from `monst.c` | replayed at move 1,510: the beetle reads "corpse" |
+| `fight_` stopped when a slow monster "turns to flee" but stayed (9, 12) | it goes on | replayed at move 647: two swings, killed |
+| No `put_on_` or `wield_` as an orc-captain, so the levitation ring was unusable (17, 18) | forms with hands keep rings, amulets and weapons | replayed at move 1,330 |
+| `dig_down` offered in the Castle (13, 14) | withheld there and where the game said the floor is too hard | replayed at move 1,055 |
+| Walks stopped when a monster picked something up, on "You feel agile!", and floating over a pit (3, 7, 16, 21) | those messages are ignored | not confirmed: the replayed walk at move 1,625 stopped for a thrown dagger, which is right |
+| `remove_d` (levitation) offered over the moat (21) | withheld over water | not replayed |
+| After `dig_down` made a pit the view did not say so (12) | a dug pit counts | not replayed |
+
+Not fixed (the main ones): walks cross a known pit when it is the only way, with no warning (6, 13, 14, 15, 18, 20);
+`climb_out_` offered in two directions only (14, 15, 18); no zap or throw at monsters in line beyond the three
+nearest (12, 20, 21); "asleep or waiting?" on awake monsters and missing on sleepers (10, 11, 12, 21); blind
+exploring needs a `wait_turn` before each step and `explore_1` walks back (16-19); a dried-up fountain stays
+listed and one fountain is listed twice (6, 7); eaten corpses still listed (6, 9, 10, 19); Medusa's corpse missing
+from the square's list while `pick_up_all` tried to lift it (20); a bag's menu must be answered by hand (11, 14);
+no towel as a blindfold, no lamp rub, no statue breaking (1, 15, 20); a stinking cloud scroll's placement is
+cancelled (10); a chest trap recorded as a floor trap (8); `search_hidden`'s choice of spots (2, 3); the 12-monster
+list dropping an Elvenking for bugbears (10); a wand named by the engrave test still shown by its look (13, 21);
+wounded legs not named as the cause of Burdened (11, 13).
+
+Players sent two commands in one message in 19 of the 21 legs.

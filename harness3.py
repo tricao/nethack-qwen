@@ -22,7 +22,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 28  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 29  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -241,6 +241,14 @@ HARNESS3_REV = 28  # 2: flee stops when hit; Weak or worse with prayer safe offe
 #                      each round below 60% HP with two or more hostiles beside you; the were tag names the
 #                      summoning; pray says when HP is above the healing line; a zombie's corpse is "long
 #                      dead", not "died 1000 turns ago"; 12 notes are shown, not 8
+#                  29: from opus-g100 (dead on Dlvl 29, the Castle, at move 1,664, score 74,861): Medusa's level
+#                      is no longer assumed to be right above the Castle; the poisonous-bite list is read from
+#                      monst.c; the crowded fight stop needs HP lost that round and TOGETHER leaves out
+#                      monsters that stand still; putting on armor no longer resets "last ate"; walks ignore
+#                      monsters picking things up, attribute messages and floating over a pit; fight_ goes on
+#                      when the monster "turns to flee" but stays; rings and weapons stay usable in a
+#                      polymorph form with hands; a levitation item can't be taken off over water; dig_down
+#                      is withheld in the Castle and where the floor is too hard; a dug pit counts as a pit
 
 M1_POIS, M1_ACID, M1_NOHANDS, M1_CONCEAL = 0x10000000, 0x8000000, 0x2000, 0x80
 TOUCH_STONES = {"cockatrice", "chickatrice"}  # rev 7: walks keep a square away from these where they can
@@ -474,6 +482,9 @@ POISON_BITERS = {"killer bee", "soldier ant", "giant beetle", "queen bee", "homu
                  "barbed devil", "balrog", "Orcus", "Scorpius", "guardian naga", "red naga", "garter snake"}
 VALUABLE = {nh.WAND_CLASS: "wand", nh.RING_CLASS: "ring", nh.AMULET_CLASS: "amulet", nh.SCROLL_CLASS: "scroll",
             nh.POTION_CLASS: "potion", nh.SPBOOK_CLASS: "spellbook"}
+POISON_BITERS29 = {"Baalzebub", "Geryon", "Medusa", "Orcus", "bone devil", "centipede", "cobra", "couatl",
+                   "giant spider", "jellyfish", "killer bee", "pit viper", "quasit", "queen bee", "rabid rat",
+                   "scorpion", "snake", "soldier ant", "vampire bat", "water moccasin"}
 UNICORN_OF = {1: "white unicorn", 0: "gray unicorn", -1: "black unicorn"}
 SEDUCE = {"incubus": "SEDUCES: takes off your armor piece by piece and may drain a level or energy - kill it at "
                      "range or fast; it is not after your HP",
@@ -622,6 +633,11 @@ class Watch:
                                               r"slime mold|kelp frond|eucalyptus leaf|cream pie|clove of garlic)", t):
                 self.h3.food_stops.add((int(bl[12]), int(bl[0]), int(bl[1])))
                 return "food here"
+            if self.h3.rev >= 29 and re.search(
+                    r" picks up |You must have been|You haven't been|You (float|fly) (over|above)|"
+                    r"You try to feel what is lying|[Oo]ther things that are here|You feel no objects", t) and not \
+                    re.search(r"bites|hits|stings|zaps|throws|shoots|casts|breathes", t):
+                continue  # rev 29: a monster picking things up, attribute exercise, floating over a pit
             if self.h3.rev >= 4 and (PET_MSG.search(t) or re.search(
                     r"You see here|There are (?:several|many) objects here|Things that are here|You feel here", t)):
                 continue  # rev 4: items you pass are listed afterwards; your pet's doings don't stop you
@@ -645,6 +661,7 @@ class H3:
         self.s, self.rev = sess, rev
         sess.tracker.on_forget = self.forget_level  # rev 23 (it checks the revision itself)
         sess.tracker.ate27 = self.rev >= 27  # rev 27: interrupted meals count for "last ate"
+        sess.tracker.ate29 = self.rev >= 29  # rev 29: ...but "You finish your dressing maneuver" is not a meal
         self.corpses = {}        # (depth, x, y) -> (turn the monster died, corpse monster name)
         self.prev_mons = {}      # (depth, x, y) -> monster name seen there at the last view
         self.seen_piles = set()  # (depth, x, y) of item piles already reported
@@ -684,6 +701,7 @@ class H3:
         self.empty_wands = set()    # rev 9: inventory texts of wands that said "Nothing happens"
         self.no_dig = set()         # rev 9: depths where digging down only makes a pit
         self.medusa_depth = None    # rev 9: the level where Medusa was seen
+        self.hard_floor = set()     # rev 29: levels where the game said the floor is too hard to dig in
         self.in_pit = False         # rev 9: stuck in a pit (from the messages)
         self.shop_sq = {}           # rev 9: depth -> squares inside a shop
         self.locked_box = set()     # rev 9: (depth, x, y) of a box found locked
@@ -852,7 +870,16 @@ class H3:
                 out.append("FAST")
             if name in MULTI_ATTACK:
                 out.append("MULTI-ATTACK")
-            if p.mflags1 & M1_POIS and self.rev >= 27:
+            if self.rev >= 29 and (p.mflags1 & M1_POIS or name in POISON_BITERS29):
+                # rev 29: the list is now read from monst.c (rev 27's was from memory: a homunculus's bite is sleep,
+                # a giant beetle's is plain, and the vampire bat and jellyfish were missing)
+                bites = name in POISON_BITERS29
+                out.append("POISONOUS" + (
+                    " BITE OR STING: about 1 hit in 8 poisons (Str loss or extra damage), and about 1 poisoning in 30 "
+                    "KILLS OUTRIGHT at any HP unless you resist poison - don't trade many blows with it"
+                    if bites and not self.poison_res(obs) else
+                    " (you resist poison)" if bites else " (to eat: its corpse is poisonous; its attacks are not)"))
+            elif p.mflags1 & M1_POIS and self.rev >= 27:
                 out.append("POISONOUS" + (
                     " BITE OR STING: about 1 hit in 8 poisons (Str loss or extra damage), and about 1 poisoning in 30 "
                     "KILLS OUTRIGHT at any HP unless you resist poison - don't trade many blows with it"
@@ -1649,6 +1676,8 @@ class H3:
         bl = obs["blstats"]
         hp = int(bl[10])
         near = [m for m in self.mons if m["dist"] == 1 and m["status"] == "hostile" and m["p"] is not None]
+        if self.rev >= 29:  # rev 29: not the ones that have stood still for 3 moves without doing anything (asleep)
+            near = [m for m in near if self.still_for(m) < 3 or f"he {m['name']} " in (self.last_msgs or "")]
         if len(near) < 2:
             return ""
         total = sum(self.max_round(m) or (3 + m["p"].mlevel * 2) for m in near)
@@ -1736,7 +1765,10 @@ class H3:
         if self.rev >= 9 and self.medusa_depth:
             lines.append(f"  Dlvl {self.medusa_depth} is MEDUSA'S level (her gaze stones you unless you are blind or "
                          f"reflect it); Dlvl {self.medusa_depth + 1} below is the CASTLE: no digging down, no "
-                         "teleporting, soldiers and a drawbridge")
+                         "teleporting, soldiers and a drawbridge" if self.rev < 29 else
+                         f"  Dlvl {self.medusa_depth} is MEDUSA'S level (her gaze stones you unless you are blind or "
+                         "reflect it; she is dead once the game says you killed her); the CASTLE is 1 to 4 levels "
+                         "below it: no digging down there, no teleporting, soldiers and a drawbridge")
         nxt = A.XP_FOR_LEVEL[xl] if xl < len(A.XP_FOR_LEVEL) else None
         if nxt:
             lines.append(f"  Experience: level {xl}, {xp} XP; level {xl + 1} at {nxt} XP")
@@ -2525,6 +2557,10 @@ class H3:
                             "don't wear, spare weapons, boxes, rocks, an iron ball)")
         if self.rev >= 7 and self.poly:
             drop = r"(wield|wear|take_off|put_on|remove)_" + (r"|apply_|engrave" if self.nohands() else "")
+            if self.rev >= 29 and not self.nohands():
+                drop = r"(wear|take_off)_"  # rev 29: a form with hands still puts on rings and wields (an orc-captain
+                self.why.append("wear_ and take_off_: not offered while polymorphed (armor that survived the change "
+                                "stays on; rings, amulets and weapons work as usual)")  # could not use its levitation ring)
             acts = {k: v for k, v in acts.items() if not re.match(drop, k)}
         if self.rev >= 2 and hunger >= WEAK and "pray" in acts:
             # Weak or fainting with a safe prayer: nothing else matters (hard rule, rev 2).
@@ -2566,6 +2602,8 @@ class H3:
                     del acts[k]
                 acts[f"drop_{l}"] = f"drop {l} - {t} (it is empty: \"Nothing happens\")"
         castle = self.medusa_depth is not None and depth == self.medusa_depth + 1
+        if self.rev >= 29:
+            castle = self.castle_here(obs) or depth in self.hard_floor
         for k in drop(r"^zap_\w_down$"):
             if depth in self.no_dig or castle:
                 del acts[k]
@@ -2656,6 +2694,8 @@ class H3:
             acts = self.rev26_actions(obs, acts, inv, hostile, adjacent)
         if self.rev >= 27:
             acts = self.rev27_actions(obs, acts, inv, hostile, adjacent)
+        if self.rev >= 29:
+            acts = self.rev29_actions(obs, acts, inv, hostile, adjacent)
         food = [t for t in self.here if (FOOD_RE12 if self.rev >= 12 else FOOD_RE).search(t)]
         if food and len(food) < len(self.here) and "pick_up_all" in acts:
             acts["pick_up_food"] = "pick up only the food here: " + "; ".join(food)[:100]
@@ -2753,6 +2793,24 @@ class H3:
         return (f"(pushed the boulder {n} square(s) {d}" + (f"; stopped: {why}" if why else "") + ") "
                 + " | ".join(msgs[-3:])).strip()
 
+    def rev29_actions(self, obs, acts, inv, hostile, adjacent):
+        """Rev 29 (from opus-g100): levitation over water, digging where it can't work."""
+        self.tracker.ate29 = True
+        bl = obs["blstats"]
+        x, y, depth = int(bl[0]), int(bl[1]), int(bl[12])
+        if A.cmap_at(obs["glyphs"], x, y) in WET or self.tracker.under_me.get((depth, x, y)) in WET:
+            gone = [k for k in acts if re.match(r"(remove|take_off)_\w$", k) and "levitation" in acts[k]]
+            for k in gone:
+                del acts[k]
+            if gone:
+                self.why.append("taking off the levitation item: you are over water or lava and would fall in")
+        if "dig_down" in acts and (self.castle_here(obs) or depth in self.hard_floor):
+            del acts["dig_down"]
+            self.why.append("dig_down: " + ("this is the Castle: its floor can't be dug through - the way down is a "
+                                            "trap door inside the Castle" if self.castle_here(obs) else
+                                            "the game said the floor here is too hard to dig in"))
+        return acts
+
     def rev27_actions(self, obs, acts, inv, hostile, adjacent):
         """Rev 27 (from opus-g98): engraving odds, welded weapons, the Mines stairs, the fountain's snakes."""
         bl = obs["blstats"]
@@ -2801,9 +2859,13 @@ class H3:
         x, y, depth = int(bl[0]), int(bl[1]), int(bl[12])
         cond, glyphs = int(bl[25]), obs["glyphs"]
         castle = self.castle_here(obs)
-        if castle and self.medusa_depth is None:
+        if castle and self.medusa_depth is None and self.rev < 29:
             self.medusa_depth = depth - 1
-        if castle and "go_up_stairs" in acts and not cond & nh.BL_MASK_BLIND and not any(
+        # rev 29: up to three ordinary levels can lie between Medusa and the Castle (opus-g100: Medusa on 27, the
+        # Castle on 29; Dlvl 28 was called Medusa's and explored blindfolded for 150 moves). The stairs are withheld
+        # only when the level above is Medusa's or has never been seen.
+        above_ok = self.rev >= 29 and self.medusa_depth != depth - 1 and self.tracker.level_steps.get(depth - 1, 0) > 0
+        if castle and "go_up_stairs" in acts and not above_ok and not cond & nh.BL_MASK_BLIND and not any(
                 REFLECTS.search(t) for _, _, t in inv):
             del acts["go_up_stairs"]
             self.why.append(f"go_up_stairs: the Castle's upstairs come out on MEDUSA'S ISLAND (Dlvl {depth - 1}), next "
@@ -3237,6 +3299,8 @@ class H3:
                 pick = None
         if self.rev >= 18 and pick:
             castle = self.medusa_depth is not None and depth == self.medusa_depth + 1
+            if self.rev >= 29:
+                castle = self.castle_here(obs) or depth in self.hard_floor
             special = ((x, y) in tr.all_down.get(depth, ()) or (x, y) in tr.all_up.get(depth, ())
                        or (x, y) in (tr.down_stairs.get(depth), tr.up_stairs.get(depth))
                        or under in (A.UPSTAIR, A.DNSTAIR, 27, 29, 30, 31) or self.feat_mem.get((depth, x, y)))
@@ -4307,7 +4371,15 @@ class H3:
                     t.startswith("USES ITEMS") for t in self.tags(game.obs, mon))):
                 weak = False  # rev 12: armed humanoids and level 4-5 monsters hit too hard for the 35% rule
             le = self.rev >= 9  # rev 9: exactly 60% stops too
-            if self.rev >= 28 and hp * 5 <= maxhp * 3:
+            if self.rev >= 29 and hp * 5 <= maxhp * 3 and hp < hp_before:
+                # rev 29: only when this round cost HP (sleeping zoo and throne-room monsters stopped every swing),
+                # and with the same figure as the view's TOGETHER line
+                others = [o for o in self.scan_monsters(game.obs) if o["dist"] == 1 and o["status"] == "hostile"]
+                if len(others) >= 2:
+                    msgs.append(f"(stopped: {len(others)} hostile monsters are beside you, this round cost "
+                                f"{hp_before - hp} HP and you are at {hp}/{maxhp})")
+                    break
+            elif self.rev == 28 and hp * 5 <= maxhp * 3:
                 # rev 28: below 60% with two or more others beside you, every round is a new decision (opus-g99 fought
                 # two rounds from 16/34 with three rats on it and was left at 9)
                 others = [o for o in self.scan_monsters(game.obs) if o["dist"] == 1 and o["status"] == "hostile"]
@@ -4366,6 +4438,10 @@ class H3:
                                            r"charms you|You feel|feverish|turns? to flee") if self.rev >= 18 else
                                           (r"corrode|rusts|rusty|rots|burns?\b|stuck to you|stole|steals|seduces|"
                                            r"charms you|You feel|feverish|turns? to flee"), t)), None)
+                if odd and self.rev >= 29 and "to flee" in odd and not re.search(
+                        r"corrode|rust|rots|burn|stuck to you|stole|steals|seduces|charms you|You feel|feverish", odd) \
+                        and nh.glyph_is_monster(int(game.obs["glyphs"][ty, tx])):
+                    odd = None  # rev 29: it "turns to flee" but is still there (a speed-1 fungus, a cornered blob)
                 if odd:
                     msgs.append(f"(stopped: {odd[:60]})")
                     break
@@ -4703,6 +4779,10 @@ class H3:
             bl = obs["blstats"]
             depth, x, y = int(bl[12]), int(bl[0]), int(bl[1])
             self.hp_lost = (getattr(self, "hp_shown", None) or int(bl[10])) - int(bl[10])
+            if self.rev >= 29 and re.search(r"You dig a pit in the", joined):
+                self.in_pit, self.pit_at = True, (depth, x, y)
+            if self.rev >= 29 and re.search(r"here is too hard to dig in|too hard to dig in", joined):
+                self.hard_floor.add(depth)
             if re.search(r"fountain (dries up|disappears)|The water's gone", joined):
                 self.tracker.under_me[(depth, x, y)] = 19
                 self.feat_mem.pop((depth, x, y), None)
