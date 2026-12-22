@@ -22,7 +22,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 30  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 31  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -2889,10 +2889,16 @@ class H3:
         # Castle on 29; Dlvl 28 was called Medusa's and explored blindfolded for 150 moves). The stairs are withheld
         # only when the level above is Medusa's or has never been seen.
         above_ok = self.rev >= 29 and self.medusa_depth != depth - 1 and self.tracker.level_steps.get(depth - 1, 0) > 0
+        # rev 31 (opus-g101): a level above that was only passed through says nothing; Medusa must have been SEEN on
+        # another level before these stairs are offered (the game climbed at 22 HP with no warning and was stoned)
+        unsure = self.rev >= 31 and self.medusa_depth is None
+        above_ok = above_ok and not unsure
         if castle and "go_up_stairs" in acts and not above_ok and not cond & nh.BL_MASK_BLIND and not any(
                 REFLECTS.search(t) for _, _, t in inv):
             del acts["go_up_stairs"]
-            self.why.append(f"go_up_stairs: the Castle's upstairs come out on MEDUSA'S ISLAND (Dlvl {depth - 1}), next "
+            self.why.append((f"go_up_stairs: Medusa has not been seen on any level, so Dlvl {depth - 1} above is most "
+                             "likely HERS (passing through it does not rule her out), and then " if unsure else
+                             "go_up_stairs: ") + f"the Castle's upstairs come out on MEDUSA'S ISLAND (Dlvl {depth - 1}), next "
                             "to her: her gaze turns you to stone the moment you arrive (a game ended that way at full "
                             "HP). Only blindfolded (put on a blindfold or towel first) or with reflection worn is it "
                             "survivable")

@@ -984,3 +984,18 @@ not worn (24); no reason shown when `eat_corpse_here` is withheld (3, 7, 29); NA
 in the Castle (15, 27-30).
 
 Players sent two commands in one message in 27 of the 30 legs.
+
+## opus-g101 leg 31 (revision 30)
+
+Switched to revision 30 at move 2,400. `cast_knock_east` lowered the drawbridge on the first try (move 2,404).
+The player fought the garrison from the upstairs (six soldiers, a lieutenant, an invisible lich, two ogres), an
+umber hulk dug through the wall, a prayer at 7 HP worked, and at 22/70 it climbed to Dlvl 24 and was stoned by
+Medusa (move 2,450, turn 27,238, score 73,002).
+
+Fixed in revision 31: `go_up_stairs` carried no Medusa warning. Revision 29 offered the Castle's upstairs once
+the level above had been visited; Dlvl 24 had been passed through in 3 moves without seeing her. The stairs are
+now withheld unless Medusa was seen on another level. Replayed with a switch at move 2,440: withheld at move
+2,450 with the reason; no difference before that move.
+
+Not fixed: the first part of a 30-item pile missing from ON THIS SQUARE (2,432-2,433) and `pick_up_N` stopping
+at 20; the invisible-monster warning one move after its death (2,439); a crumbled boulder still listed (unsure).
