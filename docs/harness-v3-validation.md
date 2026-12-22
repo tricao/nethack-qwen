@@ -859,3 +859,39 @@ stale item piles after a monster took things (11); the zoo listed under shops (1
 line beyond 3 squares in one case (11); `goto_` failing on a walked route (14: not reproduced).
 
 Players sent two commands in one message in 12 of the 14 legs.
+
+## opus-g98 (revision 26)
+
+`opus-g98`: a lawful human Valkyrie on seed 98, 7 legs. Dead on Dlvl 7 at move 545, turn 4,675, XP level 7, score
+2,507. It spent 14 dips at the Oracle's fountains without getting Excalibur, lost its shield to a nymph, and on the
+third dip at a Dlvl 7 fountain brought out two water moccasins. It fought them in the open, prayed successfully at
+10 HP, and on the next move a bite's poison killed it outright at 73/73 HP. This is the third game lost to the
+Excalibur dip (after games 88 and one earlier).
+
+NetHack's source gives the odds: a poisonous bite that lands poisons 1 time in 8 (`mhitu.c`), and 1 poisoning in 30
+is fatal whatever the HP (`attrib.c`), unless the character resists poison. Nothing in the view said so.
+
+| Problem (legs) | Revision 27 | Checked |
+|---|---|---|
+| No warning that poison can kill at any HP (7) | the POISONOUS tag gives the odds for monsters whose bite poisons, and says "corpse" for the others; the dip's text names the deaths | replayed at move 535: the moccasin's tag |
+| Weak with a safe prayer: only `pray` and `eat_`, with snakes biting or a wand zapper in line (3, 7; also game 97) | every action stays when a hostile is within 8 squares | replayed at moves 198 and 535: the other actions are offered |
+| `engrave_elbereth` "1 in 4 misspelled" while stunned: 26 tries failed (6, 7) | the game's own odds: right 1 time in 14 stunned, 1 in 5 confused, 1 in 3 blind; withheld while hallucinating | replayed at move 494: the stunned odds are shown |
+| `explore_auto` walked past a newly seen wand (4; also games 96 and 97) | it stops when a wand, ring, amulet, scroll, potion or spellbook comes into view | replayed at move 287: stopped, "a wand came into view 4 west" |
+| `wield_` offered with a cursed sword welded to the hand (5) | withheld, with the reason | replayed at move 344 |
+| The Woodland-elf had no damage figure (5) | HITS HARD is shown from a quarter of maximum HP | replayed at move 398: "up to about 16" |
+| `lookup "Woodland-elf"` found nothing (6) | found: the search lower-cased the question. The lookup command now ignores case (views keep the old search, for replays) | run by hand |
+| The last act of a leg printed no view (1, 2; also game 97) | the final view is printed, without the action list | not run in a relay yet |
+| `descend` went to the Mines stairs without saying so (3) | its description says when the stairs lead to the Mines, or may | not replayed |
+| "Last ate" ignored partial and interrupted meals (3, 6; also game 97) | those messages count | not replayed |
+| `fight_M2` made four attacks while being bitten by a poisonous snake (7) | the fight stops when a poisoning is reported | replayed at move 545: the fatal bite came with no earlier poisoning message, so it could not stop this one |
+
+Not fixed, and why: no hint which step lines up a throw, and no `approach_` at some visible monsters (1, 2);
+`search_hidden` in a shop and its choice of spots (2); a shop floor square listed as an unexplored passage (2); the
+kick warning naming every locked door on a level with a shopkeeper (2); a walk along a zapper's row (3); a wand
+user's tag not naming the wand after it was zapped (3); `descend` across a known bear trap (4); a held monster
+missing from the list after a prayer (5); no zap of an unknown wand at a locked door (5); a dead yellow light left
+in RECENTLY SEEN (5); Elbereth smudged during a rest with no cause shown (5); `dip_for_excalibur` withheld until
+prayer is certain while the Prayer line says 9 in 10 (6: intended); no tags for a barrow wight's level drain (7);
+`explore_auto`'s two stretch counts (4).
+
+Players sent two commands in one message in five of the seven legs.

@@ -22,7 +22,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 26  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 27  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -225,6 +225,17 @@ HARNESS3_REV = 26  # 2: flee stops when hit; Weak or worse with prayer safe offe
 #                      says so; fight_ stops when another monster holds you; a confused read of teleportation
 #                      is offered; "many objects here" from a square walked over is marked as passed; no
 #                      engraving on an altar or fountain under items; box items too heavy are left
+#                  27: from opus-g98 (dead on Dlvl 7 at move 545, score 2,507: poisoned outright by a water
+#                      moccasin from an Excalibur dip, the third game lost to that dip): the POISONOUS tag
+#                      tells a poisonous bite (1 poisoning in 30 kills at any HP) from a poisonous corpse, and
+#                      fight_ stops on a poisoning; Weak with a safe prayer no longer leaves pray and eat as
+#                      the only actions when a monster is within 8 squares; engraving odds while stunned,
+#                      confused or blind are the game's own (stunned: 1 in 14; 26 tries failed), and it is
+#                      withheld while hallucinating; explore_auto stops when a wand, ring, amulet, scroll,
+#                      potion or spellbook comes into view; wield_ is withheld with a welded weapon; descend
+#                      names the Mines stairs; HITS HARD from a quarter of maximum HP; interrupted meals
+#                      count for "last ate"; the lookup command finds capitalised names; the last view is
+#                      shown when a leg ends
 
 M1_POIS, M1_ACID, M1_NOHANDS, M1_CONCEAL = 0x10000000, 0x8000000, 0x2000, 0x80
 TOUCH_STONES = {"cockatrice", "chickatrice"}  # rev 7: walks keep a square away from these where they can
@@ -451,6 +462,13 @@ WEAPON_USERS = {
     "thug", "titan", "tourist", "troll", "valkyrie", "warrior", "watch captain", "watchman", "water demon",
     "water troll", "werejackal", "wererat", "werewolf", "wizard"}
 REFLECTS = re.compile(r"(shield of reflection|amulet of reflection|silver dragon scale).*\(being worn\)")
+# rev 27: monsters whose melee attack poisons (AD_DRST, AD_DRDX, AD_DRCO in monst.c); M1_POIS only says the corpse is
+POISON_BITERS = {"killer bee", "soldier ant", "giant beetle", "queen bee", "homunculus", "quasit", "rabid rat",
+                 "snake", "water moccasin", "pit viper", "cobra", "centipede", "giant spider", "scorpion", "yellow mold",
+                 "green mold", "black pudding", "Demogorgon", "Juiblex", "pit fiend", "bone devil", "horned devil",
+                 "barbed devil", "balrog", "Orcus", "Scorpius", "guardian naga", "red naga", "garter snake"}
+VALUABLE = {nh.WAND_CLASS: "wand", nh.RING_CLASS: "ring", nh.AMULET_CLASS: "amulet", nh.SCROLL_CLASS: "scroll",
+            nh.POTION_CLASS: "potion", nh.SPBOOK_CLASS: "spellbook"}
 UNICORN_OF = {1: "white unicorn", 0: "gray unicorn", -1: "black unicorn"}
 SEDUCE = {"incubus": "SEDUCES: takes off your armor piece by piece and may drain a level or energy - kill it at "
                      "range or fast; it is not after your HP",
@@ -517,12 +535,33 @@ class Watch:
         for m in mons:
             self.dist0[m["name"]] = min(self.dist0.get(m["name"], 99), m["dist"])
 
+    def valuables(self):
+        """Rev 27: squares showing a wand, ring, amulet, scroll, potion or spellbook, outside known shops."""
+        obs = self.h3.game.obs
+        gl = obs["glyphs"]
+        depth = int(obs["blstats"][12])
+        shop = self.h3.shop_sq.get(depth, ())
+        out = {}
+        for yy, xx in zip(*((gl >= nh.GLYPH_OBJ_OFF) & (gl < nh.GLYPH_CMAP_OFF)).nonzero()):
+            oc = ord(nh.objclass(nh.glyph_to_obj(int(gl[yy, xx]))).oc_class)
+            if oc in VALUABLE and (int(xx), int(yy)) not in shop:
+                out[(int(xx), int(yy))] = VALUABLE[oc]
+        return out
+
     def check(self, msgs):
         """Why to stop now, or None."""
         obs = self.h3.game.obs
         bl = obs["blstats"]
         if int(bl[12]) != self.depth:
             return "level changed"
+        if getattr(self, "items0", None) is not None:
+            now_v = self.valuables()
+            fresh = [(k, v) for k, v in now_v.items() if k not in self.items0]
+            self.items0 |= set(now_v)
+            if fresh:
+                (fx, fy), kind = fresh[0]
+                return (f"a {kind} came into view {A.offset_text(fx - int(bl[0]), fy - int(bl[1]))} (ITEMS IN VIEW "
+                        "has it: goto_I<n> fetches it)")
         if self.hp_drop and int(bl[10]) < self.hp:
             return "HP dropped"
         if int(bl[21]) > self.hunger:
@@ -600,6 +639,7 @@ class H3:
     def __init__(self, sess, rev=HARNESS3_REV):
         self.s, self.rev = sess, rev
         sess.tracker.on_forget = self.forget_level  # rev 23 (it checks the revision itself)
+        sess.tracker.ate27 = self.rev >= 27  # rev 27: interrupted meals count for "last ate"
         self.corpses = {}        # (depth, x, y) -> (turn the monster died, corpse monster name)
         self.prev_mons = {}      # (depth, x, y) -> monster name seen there at the last view
         self.seen_piles = set()  # (depth, x, y) of item piles already reported
@@ -788,7 +828,8 @@ class H3:
             per_turn = MAX_HIT.get(name, MAX_HIT18.get(name, 0)) * max(p.mmove, 12) // (15 if self.fast else 12)
             if self.rev >= 19:
                 per_turn = self.max_round(m)
-            if (per_turn * 10 >= int(bl[11]) * 3 or per_turn >= 25) and (self.rev < 24 or per_turn >= 15 or (
+            if (per_turn * 10 >= int(bl[11]) * 3 or per_turn >= 25 or (self.rev >= 27 and per_turn * 4 >= int(bl[11]))) \
+                    and (self.rev < 24 or per_turn >= 15 or (
                     self.rev >= 25 and per_turn >= 10 and not (self.rev >= 26 and name in WEAPON_USERS))):
                 out.append(f"HITS HARD: up to about {per_turn} HP per turn of yours (speed {p.mmove}"
                            + (", so it gets extra attacks" if p.mmove > (15 if self.fast else 12) else "")
@@ -804,7 +845,13 @@ class H3:
                 out.append("FAST")
             if name in MULTI_ATTACK:
                 out.append("MULTI-ATTACK")
-            if p.mflags1 & M1_POIS:
+            if p.mflags1 & M1_POIS and self.rev >= 27:
+                out.append("POISONOUS" + (
+                    " BITE OR STING: about 1 hit in 8 poisons (Str loss or extra damage), and about 1 poisoning in 30 "
+                    "KILLS OUTRIGHT at any HP unless you resist poison - don't trade many blows with it"
+                    if name in POISON_BITERS and not self.poison_res(obs) else
+                    " (to eat: its corpse is poisonous)" if name not in POISON_BITERS else " (you resist poison)"))
+            elif p.mflags1 & M1_POIS:
                 out.append("POISONOUS")
             if self.rev >= 17 and p.mflags1 & M1_CONCEAL and m["char"] == "S":
                 out.append("HIDES UNDER ITEMS (more may lie unseen under items and corpses)")
@@ -2455,6 +2502,11 @@ class H3:
                 pass  # rev 6: prayer is not safe: keep every other choice
             elif self.rev >= 22 and "A GAMBLE" in acts["pray"]:
                 pass  # rev 22: a gamble is not "safe now": opus-g93 was left with pray alone, four times, and died
+            elif self.rev >= 27 and any(m["dist"] <= 8 for _, m in hostile):
+                # rev 27: with monsters on you the fight is not over when hunger is fixed (two snakes biting, a wand
+                # zapper in line: only pray and eat were offered, in three games)
+                acts["pray"] += ("; you are WEAK and prayer should work now: it fixes the hunger (and low HP if that "
+                                 "is your worst trouble), which is worth the turn even in a fight")
             else:
                 acts = {k: v for k, v in acts.items() if k == "pray" or k.startswith("eat")}
                 acts["pray"] += ("; you are starving and prayer should work now (the Prayer line has the odds), so "
@@ -2572,6 +2624,8 @@ class H3:
             acts = self.rev25_actions(obs, acts, inv, hostile, adjacent)
         if self.rev >= 26:
             acts = self.rev26_actions(obs, acts, inv, hostile, adjacent)
+        if self.rev >= 27:
+            acts = self.rev27_actions(obs, acts, inv, hostile, adjacent)
         food = [t for t in self.here if (FOOD_RE12 if self.rev >= 12 else FOOD_RE).search(t)]
         if food and len(food) < len(self.here) and "pick_up_all" in acts:
             acts["pick_up_food"] = "pick up only the food here: " + "; ".join(food)[:100]
@@ -2668,6 +2722,48 @@ class H3:
                 break
         return (f"(pushed the boulder {n} square(s) {d}" + (f"; stopped: {why}" if why else "") + ") "
                 + " | ".join(msgs[-3:])).strip()
+
+    def rev27_actions(self, obs, acts, inv, hostile, adjacent):
+        """Rev 27 (from opus-g98): engraving odds, welded weapons, the Mines stairs, the fountain's snakes."""
+        bl = obs["blstats"]
+        depth, cond = int(bl[12]), int(bl[25])
+        self.tracker.ate27 = True
+        if "engrave_elbereth" in acts:
+            # NetHack's engrave.c: each letter is spoiled 1 time in 25 in dust, 1 in 11 blind, 1 in 7 confused, 1 in 4
+            # stunned, 1 in 2 hallucinating (the text said "1 in 4 misspelled" whatever your state: 26 tries failed)
+            if cond & nh.BL_MASK_HALLU:
+                del acts["engrave_elbereth"]
+                self.why.append("engrave_elbereth: hallucinating, every other letter comes out wrong - it practically "
+                                "never works")
+            else:
+                odds = ("STUNNED: it comes out right only about 1 time in 14" if cond & nh.BL_MASK_STUN else
+                        "CONFUSED: it comes out right only about 1 time in 5" if cond & nh.BL_MASK_CONF else
+                        "BLIND: it comes out right about 1 time in 3" if cond & nh.BL_MASK_BLIND else None)
+                if odds:
+                    acts["engrave_elbereth"] = re.sub(r"; about 1 dust engraving in 4 comes out misspelled[^;]*", "",
+                                                      acts["engrave_elbereth"]) + f"; you are {odds}, a turn each try"
+        welded = next((t for _, oc, t in inv if "weapon in hand" in t and re.search(r"(?<!un)cursed", t)), None)
+        if welded:
+            gone = [k for k in acts if k.startswith("wield_")]
+            for k in gone:
+                del acts[k]
+            if gone:
+                self.why.append(f"wield_: {welded} is cursed and welded to your hand - nothing else can be wielded "
+                                "until it is uncursed (a safe prayer, holy water, remove curse)")
+        if "descend" in acts and int(bl[23]) == 0 and 2 <= depth <= 4:
+            main = self.tracker.down_stairs.get(depth)
+            dest = str(self.tracker.stair_dest.get((0, depth), {}).get(main, "")).upper()
+            if "MINES" in dest:
+                acts["descend"] += " - THESE STAIRS LEAD TO THE GNOMISH MINES, not the main dungeon"
+            elif not dest and len(self.tracker.all_down.get(depth, ())) < 2:
+                acts["descend"] += (" - on Dlvl 2-4 one downstairs leads to the Gnomish Mines and it is not known "
+                                    "yet which these are: an irregular cave below means the Mines")
+        if "dip_for_excalibur" in acts and not self.poison_res(obs):
+            acts["dip_for_excalibur"] += (" THREE GAMES DIED TO THE SNAKES: their bite is poisonous, and about 1 "
+                                          "poisoning in 30 kills outright at any HP. If they come, do not stand and "
+                                          "trade blows in the open: go to a corridor or doorway so one at a time "
+                                          "reaches you, or leave by stairs if they are near")
+        return acts
 
     def rev26_actions(self, obs, acts, inv, hostile, adjacent):
         """Rev 26 (from opus-g97): Medusa above the Castle, pits, old marks, carrots, traps under a step."""
@@ -4157,6 +4253,10 @@ class H3:
                 break
             stuck = next((re.search(r"You cannot escape from (?:the )?([^!]+)!", t) for t in m
                           if "You cannot escape from" in t), None) if self.rev >= 26 else None
+            if self.rev >= 27 and any(re.search(r"was poisoned|You feel (very )?(weaker|sick)", t) for t in m):
+                msgs.append("(stopped: you were POISONED - about 1 poisoning in 30 kills outright whatever your HP: "
+                            "choose again)")
+                break
             if stuck and stuck.group(1).strip() != mon["name"]:
                 # rev 26: held by a mimic, blows at another monster only struggle (12 wasted tries, 9 HP)
                 msgs.append(f"(stopped: the {stuck.group(1).strip()} is HOLDING you - while it does, the game lets you "
@@ -4457,6 +4557,9 @@ class H3:
         if self.rev >= 25 and not self.game.done:
             bl = self.game.obs["blstats"]
             here = (int(bl[12]), int(bl[0]), int(bl[1]))
+            if self.rev >= 27 and re.search(r"You feel (especially )?healthy|The poison doesn't seem to affect you|"
+                                            r"You seem unaffected by the poison", msg or ""):
+                self.pois_res = True
             if self.heavy_squeeze and re.search(r"\bYou drop\b", msg or ""):
                 self.heavy_squeeze = False  # lighter now: tight diagonal gaps are tried again
             if "Closed for inventory" in (msg or ""):
@@ -4728,6 +4831,12 @@ class H3:
                         del v[k]
                 elif isinstance(v, set):
                     v -= {k for k in v if hit(k)}
+
+    def poison_res(self, obs):
+        """Rev 27: poison resistance the harness can see (worn or recorded from a message)."""
+        return getattr(self, "pois_res", False) or any(
+            re.search(r"(alchemy smock|amulet versus poison|ring of poison resistance|green dragon scale).*"
+                      r"\((being worn|on (left|right) hand)", t) for _, _, t in self.inventory_items(obs))
 
     def stale_mark(self, x, y):
         """Rev 26: an unseen-monster mark (I) nothing has attacked from for 6+ moves. The game leaves such marks on
@@ -5217,6 +5326,8 @@ class H3:
     def explore_auto3(self):
         game = self.game
         watch = Watch(self)
+        if self.rev >= 27:  # rev 27: stop when a small valuable item comes into view (reported in four games:
+            watch.items0 = set(watch.valuables())  # explore_auto walked on past a wand, a scroll, a spellbook)
         downs0, msgs, hops, skip = A.n_downstairs(game.obs), [], 0, set()
         t0 = int(game.obs["blstats"][20])
         for _ in range(30 if self.rev >= 10 else 10):

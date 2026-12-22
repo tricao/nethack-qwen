@@ -95,9 +95,15 @@ def danger_of(mname):
     return ""
 
 
-def describe(name, short=False):
-    """One monster's facts. short=True gives one line for the in-game display."""
+def describe(name, short=False, any_case=False):
+    """One monster's facts. short=True gives one line for the in-game display. any_case: the lookup command's
+    search, which also finds capitalised names ("Woodland-elf", "Uruk-hai": the plain search lower-cases the
+    question and never matched them; views keep the old search so that saved games replay unchanged)."""
     p = _find(name)
+    if p is None and any_case:
+        low = name.strip().lower()
+        ps = [nh.permonst(i) for i in range(nh.NUMMONS)]
+        p = next((q for q in ps if q.mname.lower() == low), None) or next((q for q in ps if low in q.mname.lower()), None)
     if p is None:
         return f"No monster named {name!r}."
     f1, f2 = p.mflags1, p.mflags2

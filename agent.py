@@ -391,6 +391,10 @@ class Tracker:
         prev = getattr(self, "prev_hunger", None)
         if (prev is not None and hunger < prev) or "finish eating" in msg or "finished eating" in msg:
             self.last_ate_turn = turn
+        elif getattr(self, "ate27", False) and re.search(
+                r"You (stop|resume) eating|This .* (corpse|meat) tastes|is delicious|Blecch|Rotten food|hits the spot|"
+                r"You're having a hard time getting all of it down|You finish", msg):
+            self.last_ate_turn = turn  # harness3 rev 27: a meal that was interrupted or only partly eaten counts
         self.prev_hunger = hunger
 
 

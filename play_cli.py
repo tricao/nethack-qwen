@@ -117,8 +117,10 @@ class GameServer:
             return (f"=== GAME OVER (you died) ===\nmoves {s['moves']}, deepest level {s['max_depth']}, "
                     f"game turns {s['turns']}, score {s['score']}\n{s['final_screen']}")
         if leg_end and self.sess.steps >= leg_end:
+            final = self.view.split("\nACTIONS YOU CAN TAKE NOW", 1)[0]
             return (f"=== LEG COMPLETE: {self.sess.steps} moves played. Stop now; another player continues "
-                    f"this game from here. ===")
+                    f"this game from here. ===\nThe state you leave (read-only, for your report; the next player "
+                    f"starts from this same view):\n{final}")
         leg = f" (this leg ends after move {leg_end})" if leg_end else ""
         return f"[move {self.sess.steps + 1}{leg}]\n{self.view}"
 
@@ -284,7 +286,7 @@ def main():
     if args.cmd == "lookup":
         from monster_info import describe
         name = " ".join(args.monster)
-        print(describe(name))
+        print(describe(name, any_case=True))
         with open(os.path.join(RUNS, "lookups.log"), "a") as f:
             f.write(f"{datetime.now().isoformat(timespec='seconds')}\t{player}\t{name}\n")
         return
