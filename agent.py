@@ -1852,6 +1852,12 @@ class Session:
                     #       itself), and a pull at a bear trap is not a failed step
                 elif not (g >= 0 and (nh.glyph_is_monster(g) or nh.glyph_is_invisible(g))):  # attacking isn't "failing"
                     tracker.failed[action] = tracker.step
+        if game.done and self.h3 and self.h3.rev >= 25:
+            # rev 25: the last result of a game said nothing of the death (opus-g96: "$ - 78 gold pieces", then over)
+            end = re.sub(r"\s+", " ", screen_text(game.obs))
+            m_ = re.search(r"((?:[Kk]illed|[Pp]etrified|[Dd]rowned|[Cc]hoked|[Pp]oisoned|[Ss]tarved|[Bb]urned|"
+                           r"[Cc]rushed|[Dd]issolved|[Tt]urned to slime)[^.]{0,80}\.)", end)
+            msg = (msg + " | " if msg else "") + "GAME OVER" + (f": {m_.group(1)}" if m_ else "")
         return msg
 
     def summary(self):

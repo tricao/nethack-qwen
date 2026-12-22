@@ -783,3 +783,42 @@ engraving text in the view differing from the message (9).
 
 Players sent two commands in one message in six of the nine legs, against the one-action rule; the template already
 forbids it.
+
+## opus-g96 (revision 24)
+
+`opus-g96`: a lawful human Valkyrie on seed 96, 18 legs. Dead on Dlvl 27 (the Castle) at move 1,388, turn 9,187, XP
+level 11, score 57,278, the third-highest so far. It got Excalibur on its sixth dip (Dlvl 7), dug down with a
+mattock from Dlvl 18 to 27 in one leg, opened the drawbridge with a wand of opening and fought the Castle's
+garrison one at a time from the upstairs. A prayer at 8 HP worked (revision 24's threshold). At 81/97 HP it stepped
+off its safe square for a wand of cold with a soldier two squares away, was put to sleep, and a xorn killed it.
+
+| Problem (legs) | Revision 25 | Checked |
+|---|---|---|
+| `explore_auto` stopped on an item with "pick it up", but no ON THIS SQUARE and no pick-up (5, 10, 14) | every view looks at the floor | replayed at move 395: the amulet on the stairs is listed with `pick_up_all` |
+| "There are many objects here" with one item listed (18; also games 92 and 93) | found: a long pile is listed on full-screen pages with no header, which the look did not read | replayed at move 1,375: 12 items listed |
+| The identify menu answered by hand, up to 10 moves for 3 items (4, 5, 7, 9, 11, 15) | `identify_<letter>` for up to 10 unidentified things | replayed at move 557: one move, "D - an uncursed amulet versus poison" |
+| Climbing out of a pit took one move per turn (4, 16) | `climb_out` | replayed at move 1,242: out in 4 turns, one move |
+| The drawbridge was not named and no zap at it was offered (17) | a Castle line; `zap_<wand>_<direction>` in line with the raised bridge | replayed at move 1,310: the line and `zap_H_east` |
+| The Quest portal level looked like "Dlvl 14 (branch)" with no way back explained (12) | the branch is named, with a line on returning by the portal | replayed at move 947 |
+| The player's own mattock outside a shop door, and darts in the corridor, tagged "for sale" (2, 6, 15) | a shop is its room's floor rectangle, without the square inside the door | replayed at move 414: no tag on the mattock |
+| No `fight_` inside an ochre jelly (13) | offered inside any engulfer | replayed at move 1,008: two blows, jelly dead |
+| `fight_M1` while stunned walked a square away (15) | `fight_`, `approach_`, `throw_` and aimed zaps are withheld while stunned | replayed at move 1,122: none offered |
+| `sit_on_throne` never offered on a throne under objects (11) | the look's "There is an opulent throne here" is remembered | replayed at move 864 only as far as "not with a hostile within 2 squares" |
+| Another monster's "triggers a trap" logged as a trap under the player (9) | such sentences are left out | replayed from move 707: the false trap is no longer listed |
+| A diagonal gap stayed closed after "You are carrying too much to get through", with no reason shown and no `drop_` for spare weapons (6) | a reason line, `drop_` for everything unworn, and the gap is tried again after a drop | not replayed |
+| Smaller: `put_on_` warning of strangulation for an identified amulet versus poison (7-10), `dig_down` "about 5 turns" (5, 7, 16), `wait_long` running past the turn prayer became safe (9), "Do you wish to teleport?" by hand (16), `take_off_` of armor under a cloak (7), "asleep or waiting?" on a monster that had just bitten (8, 17), "The dagger hits it" with no unseen-monster warning (17), no figure for a small mimic (1), `kick_door` after "Closed for inventory" (2), the locked-door text not mentioning the key (11, 14) | each changed | not replayed |
+
+Not fixed, and why: the last move's result says nothing of the death (18: the game ends while the next view is
+being built; the cause is in the final screen that `status` returns); visible exits missing from the explore list,
+mostly doors touching the square diagonally (1, 12, 15); corpses of monsters just killed shown as "age unknown" (1,
+10); HITS HARD overstating armed monsters that hold a small weapon, which stops `fight_` after each swing (2, 4);
+`explore_auto` walking past new items (1, 5, 12) and `explore_N` ending away from its listed target (12, 16); a pet
+disguised as an item, and a mimic posing as shop stock, listed as items (1); a teleport trap not reported (2); zaps
+with no visible effect say little, and a wand's use is not inferred from what it did (3, 13, 14); `throw_` at an
+unseen monster vanishing (3); ITEMS IN VIEW capped at 8 (6); `approach_` and walks stopping on harmless messages (9,
+12, 13, 17); CROWDED missing a nearby square that helps (8, 11); a kill made while invisible left in RECENTLY SEEN
+(11); `unlock_door_` not offered at some locked doors (14); no boulder as an explore target and "no unexplored
+exits" behind boulders (8, 16); stale items and a stale unseen-monster mark (7, 14, 18); no throw of gold or potions
+(18); no pack weight shown (17).
+
+Players sent two commands in one message in 14 of the 18 legs.
