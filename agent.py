@@ -1369,7 +1369,7 @@ class Session:
                          "Answer it with one of the actions below.")
         parts += [f"INVENTORY:\n{inventory(obs)}", f"YOUR RECENT MOVES:\n{recent or '  (none yet)'}"]
         if not self.basic:
-            notes = "\n".join(f"  [move {n}] {t}" for n, t in self.notes[-8:])
+            notes = "\n".join(f"  [move {n}] {t}" for n, t in self.notes[-(12 if self.h3 and self.h3.rev >= 28 else 8):])
             parts.append(f"YOUR NOTES:\n{notes or '  (none yet)'}")
             desc = self.h3.desc if self.h3 and mode == "normal" else {}
             parts.append("ACTIONS YOU CAN TAKE NOW:\n" + "\n".join(f"  {a}: {desc.get(a) or ALL_ACTIONS[a][1]}"

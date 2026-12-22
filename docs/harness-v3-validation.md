@@ -895,3 +895,24 @@ prayer is certain while the Prayer line says 9 in 10 (6: intended); no tags for 
 `explore_auto`'s two stretch counts (4).
 
 Players sent two commands in one message in five of the seven legs.
+
+## opus-g99 (revision 27)
+
+`opus-g99`: a lawful human Valkyrie on seed 99, 2 legs. Dead on Dlvl 4 at move 116, turn 1,135, XP level 3, score
+451: the shortest game of the series. It rested in an open doorway at 24/34; a wererat bit it (lycanthropy) and
+summoned sewer rats. It killed the wererat, fought two more rounds from 16/34 with three rats beside it, and then
+spent its last two turns on Elbereth, which came out misspelled once. Prayer was offered for the lycanthropy, but
+at 9 and 7 HP it would not have healed (the line at XP level 3 with 34 maximum HP is 6).
+
+| Problem (leg) | Revision 28 | Checked |
+|---|---|---|
+| No figure for what several weak monsters do together (2) | a TOGETHER line with the sum, and "one bad turn can kill you" when the sum reaches your HP | replayed at moves 114 and 115 |
+| `fight_M3` ran two rounds from 16/34 with three rats adjacent (2) | below 60% with two or more hostiles beside you it stops after each round | replayed at move 114: one round, stopped at 12/34 |
+| `pray` did not say HP was above the healing line (2) | it says so when HP is at or below half and above the line | replayed at move 114 |
+| The were tag did not name the summoning (2) | added | not replayed |
+| A zombie's corpse "died 1000 turns ago" on turn 53 (1) | "long dead before it rose" | replayed at move 7 |
+| Only the last 8 notes shown (1) | 12 | not replayed |
+
+Not fixed: no action to throw food at a hostile pet-type animal (2); were-creatures' damage figure of 16 is their @
+form with a weapon, too high for the animal form (2); `explore_3` walked past a tripe ration (1); items diagonal to
+a door listed as 1 step (1); a shop without its shopkeeper in view not recognised (1).

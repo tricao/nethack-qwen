@@ -22,7 +22,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 27  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 28  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -236,6 +236,11 @@ HARNESS3_REV = 27  # 2: flee stops when hit; Weak or worse with prayer safe offe
 #                      names the Mines stairs; HITS HARD from a quarter of maximum HP; interrupted meals
 #                      count for "last ate"; the lookup command finds capitalised names; the last view is
 #                      shown when a leg ends
+#                  28: from opus-g99 (dead on Dlvl 4 at move 116, score 451: a wererat's summoned sewer rats):
+#                      a TOGETHER line gives what the adjacent hostiles can do in one turn; fight_ stops after
+#                      each round below 60% HP with two or more hostiles beside you; the were tag names the
+#                      summoning; pray says when HP is above the healing line; a zombie's corpse is "long
+#                      dead", not "died 1000 turns ago"; 12 notes are shown, not 8
 
 M1_POIS, M1_ACID, M1_NOHANDS, M1_CONCEAL = 0x10000000, 0x8000000, 0x2000, 0x80
 TOUCH_STONES = {"cockatrice", "chickatrice"}  # rev 7: walks keep a square away from these where they can
@@ -805,7 +810,9 @@ class H3:
         elif self.rev >= 15 and name.startswith("were"):
             out.append("LYCANTHROPY: its bite in animal form can make you a were-creature (you then turn into one at "
                        "random, dropping armor and weapon; a safe prayer, holy water or wolfsbane cures it) - kill it "
-                       "at range, or while it is in @ form")
+                       "at range, or while it is in @ form" + (
+                           "; in animal form it also SUMMONS a pack of its animals (rats, jackals or wolves) around you: "
+                           "meet it in a corridor or doorway and above half HP, not in the open" if self.rev >= 28 else ""))
         elif name == "acid blob":
             out.append("PASSIVE: hitting it corrodes your weapon")
         if name in STEALS:
@@ -996,6 +1003,8 @@ class H3:
             return f"fresh, died {age} turns ago"
         if age <= 50:
             return f"aging, died {age} turns ago: may be rotten, you can pass out"
+        if self.rev >= 28 and age >= 900:
+            return "old: it was long dead before it rose as a zombie or mummy: unsafe"  # (it said "died 1000 turns ago" on turn 53)
         return f"old, died {age} turns ago: unsafe"
 
     def corpse_ok(self, obs, name, age):
@@ -1524,6 +1533,9 @@ class H3:
                     lines.append("A MONSTER WAS HIDING UNDER AN ITEM: snakes and some others lie unseen under items "
                                  "and corpses and strike when you come next to them - count on more than you can see")
                 crowd = self.crowd_text(obs)
+                gang = self.gang_text(obs) if self.rev >= 28 else ""
+                if gang:
+                    lines.append(gang)
                 if crowd:
                     lines.append(crowd)
             if self.rev >= 8 and getattr(self, "why", None):
@@ -1630,6 +1642,21 @@ class H3:
                 if self.passable_at(glyphs, x + dx, y + dy) and not self.is_boulder(self.game.obs, x + dx, y + dy)
                 and not (self.rev < 23 and dx and dy and (door or self.blocks_diag(glyphs, depth, x + dx, y + dy)))]
         # (rev 23: nothing can STEP diagonally through a door, but you and monsters do hit diagonally across one)
+
+    def gang_text(self, obs):
+        """Rev 28: what the hostile monsters beside you can do together in one turn, when that is a real share of
+        your HP (three rats at "up to 3 each" killed opus-g99 from 9 HP; each tag alone looked harmless)."""
+        bl = obs["blstats"]
+        hp = int(bl[10])
+        near = [m for m in self.mons if m["dist"] == 1 and m["status"] == "hostile" and m["p"] is not None]
+        if len(near) < 2:
+            return ""
+        total = sum(self.max_round(m) or (3 + m["p"].mlevel * 2) for m in near)
+        if total * 3 < hp:
+            return ""
+        return (f"TOGETHER: the {len(near)} hostile monsters beside you can do up to about {total} HP in one turn; you "
+                f"have {hp}" + (" - ONE BAD TURN CAN KILL YOU: an action that fails (a misspelled Elbereth, a miss) "
+                                "costs that turn" if total >= hp else ""))
 
     def crowd_text(self, obs):
         """Rev 17: with two or more hostile movers on you, name the nearest square where fewer can reach you at once
@@ -1981,6 +2008,9 @@ class H3:
             acts["pray"] += ("; it also lifts the curse on the levitation item that holds you in the air (a major "
                              "trouble: with ordinary Luck your worst trouble is fixed for sure, the others about half "
                              "the time - if the item is still cursed afterwards, pray again when it is safe)")
+        if self.rev >= 28 and "pray" in acts and not low_hp(hp, maxhp, xl_, self.rev) and hp * 2 <= maxhp:
+            acts["pray"] += (f"; YOUR HP ({hp}) IS ABOVE THE HEALING LINE ({low_at(maxhp, xl_)} or less): this prayer would fix the "
+                             "other trouble but NOT heal you, and you stand still for 3 turns (safely, if it works)")
         if self.rev >= 22 and "pray" in acts:
             if hunger == HUNGRY:
                 acts["pray"] += ("; you are also HUNGRY, which prayer does NOT fix (only Weak or worse): eat first if "
@@ -4277,6 +4307,15 @@ class H3:
                     t.startswith("USES ITEMS") for t in self.tags(game.obs, mon))):
                 weak = False  # rev 12: armed humanoids and level 4-5 monsters hit too hard for the 35% rule
             le = self.rev >= 9  # rev 9: exactly 60% stops too
+            if self.rev >= 28 and hp * 5 <= maxhp * 3:
+                # rev 28: below 60% with two or more others beside you, every round is a new decision (opus-g99 fought
+                # two rounds from 16/34 with three rats on it and was left at 9)
+                others = [o for o in self.scan_monsters(game.obs) if o["dist"] == 1 and o["status"] == "hostile"]
+                if len(others) >= 2:
+                    total = sum(self.max_round(o) for o in others if o["p"] is not None)
+                    msgs.append(f"(stopped: {len(others)} hostile monsters are beside you and you are at {hp}/{maxhp}"
+                                + (f"; together they can do up to about {total} a turn" if total else "") + ")")
+                    break
             if self.rev >= 19 and not weak and hp0 * 5 <= maxhp * 3:
                 # rev 19: you chose to fight below 60%: go on until it has cost another 15% of your maximum, or 1/3 is
                 # reached (stopping after every swing made each blow a whole action)
