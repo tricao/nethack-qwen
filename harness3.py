@@ -22,7 +22,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 25  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 26  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -216,6 +216,15 @@ HARNESS3_REV = 25  # 2: flee stops when hit; Weak or worse with prayer safe offe
 #                      stunned; the pack-too-heavy squeeze is explained, droppable and tried again; wait_long
 #                      stops when prayer turns safe; "Do you wish to teleport?" is answered; an amulet versus
 #                      poison is not "unidentified"; no take_off under a cloak; dig_down says 15-30 turns
+#                  26: from opus-g97 (dead at move 1,096, score 47,794: turned to stone by Medusa on climbing
+#                      the Castle's upstairs at full HP): go_up_stairs is withheld in the Castle unless blind
+#                      or reflecting; an old unseen-monster mark no longer blocks steps and walks (a walk
+#                      strikes at it and goes on); monsters next to you are always among the 12 listed;
+#                      climb_out_<direction>; a throne named above an item list is seen; an unknown wand can
+#                      be zapped at the drawbridge; a carrot is offered while blind; a step onto a known trap
+#                      says so; fight_ stops when another monster holds you; a confused read of teleportation
+#                      is offered; "many objects here" from a square walked over is marked as passed; no
+#                      engraving on an altar or fountain under items; box items too heavy are left
 
 M1_POIS, M1_ACID, M1_NOHANDS, M1_CONCEAL = 0x10000000, 0x8000000, 0x2000, 0x80
 TOUCH_STONES = {"cockatrice", "chickatrice"}  # rev 7: walks keep a square away from these where they can
@@ -421,6 +430,27 @@ WRITABLE = (("enchant armor", 16, "+1 on one worn armor piece"), ("enchant weapo
             ("remove curse", 16, "uncurses what you wear and wield"), ("teleportation", 20, "an escape"),
             ("charging", 16, "refills a wand"), ("genocide", 30, "wipes out one kind of monster for good"),
             ("identify", 14, "names an item"))
+# rev 26: monsters with a weapon attack (their figure includes 8 for a weapon they may not hold)
+WEAPON_USERS = {
+    "Aleax", "Angel", "Arch Priest", "Archon", "Ashikaga Takauji", "Charon", "Croesus", "Cyclops", "Dark One",
+    "Dispater", "Earendil", "Elvenking", "Elwing", "Goblin King", "Green-elf", "Grey-elf", "High-elf",
+    "Hippocrates", "Keystone Kop", "King Arthur", "Kop Kaptain", "Kop Lieutenant", "Kop Sergeant",
+    "Lord Carnarvon", "Lord Sato", "Lord Surtur", "Master Assassin", "Master of Thieves", "Medusa",
+    "Minion of Huhetotl", "Mordor orc", "Nalzok", "Nazgul", "Neferet the Green", "Norn", "Olog-hai", "Orcus",
+    "Orion", "Pelias", "Shaman Karnov", "Thoth Amon", "Twoflower", "Uruk-hai", "Vlad the Impaler",
+    "Woodland-elf", "Yeenoghu", "acolyte", "aligned priest", "apprentice", "archeologist", "attendant",
+    "balrog", "barbarian", "barrow wight", "bone devil", "bugbear", "captain", "caveman", "cavewoman",
+    "chieftain", "djinni", "doppelganger", "dwarf", "dwarf king", "dwarf lord", "elf", "elf-lord", "ettin",
+    "fire giant", "forest centaur", "frost giant", "giant", "gnome", "gnome king", "gnome lord", "goblin",
+    "guard", "guide", "healer", "high priest", "hill giant", "hill orc", "hobbit", "hobgoblin", "human",
+    "hunter", "ice troll", "incubus", "iron golem", "knight", "kobold", "kobold lord", "large kobold",
+    "lieutenant", "marilith", "master mind flayer", "mind flayer", "mountain centaur", "neanderthal", "ninja",
+    "ogre", "ogre king", "ogre lord", "orc", "orc-captain", "page", "pit fiend", "plains centaur", "priest",
+    "priestess", "prisoner", "ranger", "rock troll", "rogue", "roshi", "salamander", "samurai", "sandestin",
+    "sergeant", "shopkeeper", "skeleton", "soldier", "stone giant", "storm giant", "student", "succubus",
+    "thug", "titan", "tourist", "troll", "valkyrie", "warrior", "watch captain", "watchman", "water demon",
+    "water troll", "werejackal", "wererat", "werewolf", "wizard"}
+REFLECTS = re.compile(r"(shield of reflection|amulet of reflection|silver dragon scale).*\(being worn\)")
 UNICORN_OF = {1: "white unicorn", 0: "gray unicorn", -1: "black unicorn"}
 SEDUCE = {"incubus": "SEDUCES: takes off your armor piece by piece and may drain a level or energy - kill it at "
                      "range or fast; it is not after your HP",
@@ -759,12 +789,13 @@ class H3:
             if self.rev >= 19:
                 per_turn = self.max_round(m)
             if (per_turn * 10 >= int(bl[11]) * 3 or per_turn >= 25) and (self.rev < 24 or per_turn >= 15 or (
-                    self.rev >= 25 and per_turn >= 10)):
+                    self.rev >= 25 and per_turn >= 10 and not (self.rev >= 26 and name in WEAPON_USERS))):
                 out.append(f"HITS HARD: up to about {per_turn} HP per turn of yours (speed {p.mmove}"
                            + (", so it gets extra attacks" if p.mmove > (15 if self.fast else 12) else "")
                            + ") - don't melee it below that HP; fight it from stairs or at range")
         if self.rev >= 24 and name in GRABS24 and name != "lichen":
-            out.append("HOLDS ON once it hits: you can't step or flee away from it until it is dead")
+            out.append("HOLDS ON once it hits: you can't step or flee away from it until it is dead" if self.rev < 26
+                       else "CAN HOLD ON to you when it hits: while it does you can't step or flee away")
         if self.rev >= 24 and name == UNICORN_OF.get(int(obs["blstats"][26]) if len(obs["blstats"]) > 26 else 9):
             out.append("YOUR OWN ALIGNMENT'S UNICORN: killing it costs 5 Luck (prayers then fail for a long time) - "
                        "don't fight it; leave the level or keep a wall between you, it rarely presses an attack")
@@ -1079,6 +1110,8 @@ class H3:
             if "Things that are here" in screen:
                 start = next(i for i, r in enumerate(rows) if "Things that are here" in r)
                 col = rows[start].index("Things that are here")
+                if self.rev >= 26:  # rev 26: "There is an opulent throne here." stands above the list's header
+                    lines += [r[col:].strip() for r in rows[:start] if len(r) > col and r[col:].strip().startswith("There is")]
                 for r in rows[start + 1:]:
                     t = r[col:].strip() if len(r) > col else ""
                     if "--More--" in t or not t and lines:
@@ -1202,7 +1235,7 @@ class H3:
             allm = self.scan_monsters(obs)
             self.all_mons = allm
             if len(allm) > 12:  # rev 9: keep the dangerous ones, not just the nearest
-                rank = lambda m: (m["dist"] > 3, m["status"] == "tame", m["status"] == "peaceful",
+                rank = lambda m: (self.rev >= 26 and m["dist"] > 1, m["dist"] > 3, m["status"] == "tame", m["status"] == "peaceful",
                                   -(m["p"].mlevel if m["p"] is not None else 0), m["dist"])
                 keep = sorted(allm, key=rank)[:12]
                 self.more_mons = len(allm) - 12
@@ -2375,7 +2408,8 @@ class H3:
                     or not (0 <= ty < glyphs.shape[0] and 0 <= tx < glyphs.shape[1]):
                 continue
             g = int(glyphs[ty, tx])
-            if (nh.glyph_is_monster(g) and not nh.glyph_is_pet(g)) or nh.glyph_is_invisible(g):
+            if (nh.glyph_is_monster(g) and not nh.glyph_is_pet(g)) or (
+                    nh.glyph_is_invisible(g) and not self.stale_mark(tx, ty)):
                 continue  # attacking is fight_M
             doors = tracker.doors.get(depth, ())
             if self.rev >= 3:
@@ -2536,6 +2570,8 @@ class H3:
             acts = self.rev24_actions(obs, acts, inv, hostile, adjacent)
         if self.rev >= 25:
             acts = self.rev25_actions(obs, acts, inv, hostile, adjacent)
+        if self.rev >= 26:
+            acts = self.rev26_actions(obs, acts, inv, hostile, adjacent)
         food = [t for t in self.here if (FOOD_RE12 if self.rev >= 12 else FOOD_RE).search(t)]
         if food and len(food) < len(self.here) and "pick_up_all" in acts:
             acts["pick_up_food"] = "pick up only the food here: " + "; ".join(food)[:100]
@@ -2633,6 +2669,85 @@ class H3:
         return (f"(pushed the boulder {n} square(s) {d}" + (f"; stopped: {why}" if why else "") + ") "
                 + " | ".join(msgs[-3:])).strip()
 
+    def rev26_actions(self, obs, acts, inv, hostile, adjacent):
+        """Rev 26 (from opus-g97): Medusa above the Castle, pits, old marks, carrots, traps under a step."""
+        bl = obs["blstats"]
+        x, y, depth = int(bl[0]), int(bl[1]), int(bl[12])
+        cond, glyphs = int(bl[25]), obs["glyphs"]
+        castle = self.castle_here(obs)
+        if castle and self.medusa_depth is None:
+            self.medusa_depth = depth - 1
+        if castle and "go_up_stairs" in acts and not cond & nh.BL_MASK_BLIND and not any(
+                REFLECTS.search(t) for _, _, t in inv):
+            del acts["go_up_stairs"]
+            self.why.append(f"go_up_stairs: the Castle's upstairs come out on MEDUSA'S ISLAND (Dlvl {depth - 1}), next "
+                            "to her: her gaze turns you to stone the moment you arrive (a game ended that way at full "
+                            "HP). Only blindfolded (put on a blindfold or towel first) or with reflection worn is it "
+                            "survivable")
+        # climbing out of a pit toward a chosen side
+        if "climb_out" in acts:
+            del acts["climb_out"]
+            for d, (dx, dy, _) in A.DIRS.items():
+                if not (dx and dy) and self.passable_at(glyphs, x + dx, y + dy) and not nh.glyph_is_monster(
+                        int(glyphs[y + dy, x + dx])):
+                    acts[f"climb_out_{d}"] = (f"keep climbing {d} until you are out of the pit (about 5 turns; a "
+                                              "single move_ is one try); stops if you are hurt or a monster comes "
+                                              "next to you")
+        # steps onto known traps, and into old marks
+        for d, (dx, dy, _) in A.DIRS.items():
+            k = f"move_{d}"
+            if k not in acts:
+                continue
+            tx, ty = x + dx, y + dy
+            if self.stale_mark(tx, ty):
+                acts[k] += (" - an old unseen-monster mark (I) is there: the step strikes at it first, and an empty "
+                            "square is then free again")
+            elif A.cmap_at(glyphs, tx, ty) in TRAPS or (depth, tx, ty) in self.trap_mem:
+                name = self.trap_names.get((depth, tx, ty))
+                if not name:
+                    try:
+                        name = bytes(obs["screen_descriptions"][ty, tx]).decode("latin1").rstrip("\x00").strip()
+                    except Exception:
+                        name = ""
+                acts[k] += f" - ONTO A KNOWN TRAP ({name or 'see KNOWN TRAPS'})"
+        # no engraving on an altar or fountain the items hide
+        if "engrave_elbereth" in acts and self.feat_mem.get((depth, x, y)) in ("altar", "fountain"):
+            del acts["engrave_elbereth"]
+            self.why.append("engrave_elbereth: you can't engrave on a fountain or an altar - it works on a plain "
+                            "floor square next to it")
+        for l, oc, t in inv:
+            if oc == nh.FOOD_CLASS and re.search(r"\bcarrots?\b", t) and cond & nh.BL_MASK_BLIND \
+                    and f"eat_{l}" not in acts and not adjacent:
+                acts[f"eat_{l}"] = f"eat {l} - {t}: a carrot CURES BLINDNESS at once"
+            if oc == nh.SCROLL_CLASS and re.search(r"scrolls? of teleportation", t) and f"read_{l}" not in acts \
+                    and cond & nh.BL_MASK_CONF and not cond & (nh.BL_MASK_STUN | nh.BL_MASK_BLIND):
+                acts[f"read_{l}"] = (f"read {l} - {t} WHILE CONFUSED: a LEVEL teleport to a random level of this "
+                                     "dungeon, above or below (it works even where ordinary teleporting does not, "
+                                     "such as the Castle); you can't choose the level")
+        # an unknown wand may be opening: let it be tried on the drawbridge
+        if castle:
+            for l, oc, t in inv:
+                if oc == nh.WAND_CLASS and unidentified(t, "wand") and "(0:0)" not in t \
+                        and not (l, t) in getattr(self, "empty_wands", ()):
+                    for d, (dx, dy, _) in A.DIRS.items():
+                        if f"zap_{l}_{d}" in acts:
+                            continue
+                        for i in range(1, 9):
+                            cx, cy = x + dx * i, y + dy * i
+                            if not (0 <= cy < glyphs.shape[0] and 0 <= cx < glyphs.shape[1]):
+                                break
+                            c = A.cmap_at(glyphs, cx, cy)
+                            if c in (37, 38):
+                                acts[f"zap_{l}_{d}"] = (f"zap {l} - {t} {d} at the raised drawbridge: if it is "
+                                                        "opening the bridge comes down; striking would destroy it")
+                                break
+                            if c in A.IMPASSABLE - {32, 34, 41} or nh.glyph_is_monster(int(glyphs[cy, cx])):
+                                break
+        if int(bl[21]) < HUNGRY and any(oc == nh.FOOD_CLASS for _, oc, _ in inv) \
+                and not any(k.startswith("eat_") for k in acts):
+            self.why.append("eat_ from the pack: offered once you are Hungry (and a carrot while blind)")
+        return acts
+
     def rev25_actions(self, obs, acts, inv, hostile, adjacent):
         """Rev 25 (from opus-g96): identify in one move, pits, the Castle drawbridge, stun, squeezes, cloaks."""
         bl = obs["blstats"]
@@ -2723,8 +2838,8 @@ class H3:
                 seen.add(depth)
         return depth in seen
 
-    def climb_out(self):
-        """Rev 25: keep stepping until out of the pit."""
+    def climb_out(self, want=None):
+        """Rev 25: keep stepping until out of the pit (rev 26: toward a chosen side)."""
         game = self.game
         bl = game.obs["blstats"]
         x, y, hp0 = int(bl[0]), int(bl[1]), int(bl[10])
@@ -2733,6 +2848,8 @@ class H3:
                   and not nh.glyph_is_monster(int(glyphs[y + dy, x + dx]))), None) or next(
             (k for dx, dy, k in A.DIRS.values() if self.passable_at(glyphs, x + dx, y + dy)
              and not nh.glyph_is_monster(int(glyphs[y + dy, x + dx]))), None)
+        if want:
+            d = A.DIRS[want][2]
         if d is None:
             return "(no free square to climb out to)"
         msgs, why = [], None
@@ -3164,6 +3281,10 @@ class H3:
                     if self.rev >= 17:  # rev 17: the prompt itself is not a result
                         msgs = [t for t in msgs if not re.match(r"Call (a|an|the) .*:\s*$", t)]
                     continue
+                if self.rev >= 26 and "trouble removing" in top and "Continue?" in top:
+                    game.press("n")
+                    msgs.append("(left in the box: taking it would make you Burdened - drop something first)")
+                    continue
                 if "trouble lifting" in top and "Continue?" in top:
                     game.press("y" if self.picking else "n")
                     if not self.picking:
@@ -3411,6 +3532,8 @@ class H3:
             return self.pick_up_food(), None
         if self.rev >= 25 and action == "climb_out":
             return self.climb_out(), None
+        if self.rev >= 26 and action.startswith("climb_out_"):
+            return self.climb_out(action[len("climb_out_"):]), None
         if self.rev >= 25 and re.fullmatch(r"identify_\w", action):
             return self.identify(action[-1]), None
         if self.rev >= 24 and action.startswith("write_"):
@@ -4032,6 +4155,13 @@ class H3:
             msgs += m
             if not ok or any("not attacked" in t for t in m):
                 break
+            stuck = next((re.search(r"You cannot escape from (?:the )?([^!]+)!", t) for t in m
+                          if "You cannot escape from" in t), None) if self.rev >= 26 else None
+            if stuck and stuck.group(1).strip() != mon["name"]:
+                # rev 26: held by a mimic, blows at another monster only struggle (12 wasted tries, 9 HP)
+                msgs.append(f"(stopped: the {stuck.group(1).strip()} is HOLDING you - while it does, the game lets you "
+                            "attack only IT: fight that one, or zap or throw at the other)")
+                break
             bl = game.obs["blstats"]
             hp = int(bl[10])
             biggest = max(biggest, hp_before - hp)
@@ -4599,6 +4729,19 @@ class H3:
                 elif isinstance(v, set):
                     v -= {k for k in v if hit(k)}
 
+    def stale_mark(self, x, y):
+        """Rev 26: an unseen-monster mark (I) nothing has attacked from for 6+ moves. The game leaves such marks on
+        the map until the square is seen empty or struck; walks treated them as monsters for good (opus-g97 lost
+        `move_south`, walks and 5 `goto_`s to one)."""
+        if self.rev < 26:
+            return False
+        obs = self.game.obs
+        if not nh.glyph_is_invisible(int(obs["glyphs"][y, x])):
+            return False
+        first = self.i_marks.get((int(obs["blstats"][12]), x, y))
+        return first is not None and self.tracker.step - first > 5 and not re.search(
+            r"\bIt (hits|bites|misses|stings|touches)", self.last_msgs or "")
+
     def passable_at(self, glyphs, x, y):
         """A.passable_at, plus (rev 11) a square you have stood on that the map now shows as blank rock: the Rogue
         level and amnesia forget floor you walked."""
@@ -4654,7 +4797,8 @@ class H3:
                     continue
                 dist[(nx, ny)] = dist[(cx, cy)] + 1
                 g = int(glyphs[ny, nx])
-                if (nh.glyph_is_monster(g) and not nh.glyph_is_pet(g)) or nh.glyph_is_invisible(g) or (nx, ny) in hidden:
+                if (nh.glyph_is_monster(g) and not nh.glyph_is_pet(g)) or (
+                        nh.glyph_is_invisible(g) and not self.stale_mark(nx, ny)) or (nx, ny) in hidden:
                     continue  # reachable, but not beyond
                 q.append((nx, ny))
         return dist
@@ -4720,7 +4864,8 @@ class H3:
                 if not goal:
                     if (nx, ny) in danger:
                         continue
-                    if avoid and ((nh.glyph_is_monster(g) and not nh.glyph_is_pet(g)) or nh.glyph_is_invisible(g)):
+                    if avoid and ((nh.glyph_is_monster(g) and not nh.glyph_is_pet(g)) or (
+                            nh.glyph_is_invisible(g) and not self.stale_mark(nx, ny))):
                         continue
                     if not traps and A.cmap_at(glyphs, nx, ny) in TRAPS:
                         continue
@@ -4791,6 +4936,18 @@ class H3:
                 return "(no known way there)", msgs
             nx, ny = p[0]
             gn = int(obs["glyphs"][ny, nx])
+            if self.stale_mark(nx, ny):
+                game.press("F")  # strike at the old mark: an empty square loses it, and the walk goes on
+                game.press(next(k for dx, dy, k in A.DIRS.values() if (dx, dy) == (nx - x, ny - y)))
+                ok, m = self.settle()
+                msgs += m
+                self.i_marks.pop((depth, nx, ny), None)
+                if not ok:
+                    return "(stopped: the game asks something)", msgs
+                if nh.glyph_is_invisible(int(game.obs["glyphs"][ny, nx])) or nh.glyph_is_monster(
+                        int(game.obs["glyphs"][ny, nx])):
+                    return "(stopped: something unseen really is on the next square - you struck at it)", msgs
+                continue
             if self.rev >= 8 and ((nh.glyph_is_monster(gn) and not nh.glyph_is_pet(gn)) or nh.glyph_is_invisible(gn)):
                 m_ = next((m for m in self.scan_monsters(obs) if (m["x"], m["y"]) == (nx, ny)), None)
                 return (f"(stopped: a {m_['name'] if m_ else 'monster'} stands on the next square; walking would "
@@ -4804,6 +4961,9 @@ class H3:
                 m = [t for t in m if t]
             if self.rev >= 14:  # rev 14: what you saw on squares already left behind
                 msgs = [re.sub(r"You see here ([^|]*?)\.(?=\s|$)", r"(passed on the way: \1)", t) for t in msgs]
+                if self.rev >= 26:  # "There are many objects here" from a square walked over read as this square's
+                    msgs = [re.sub(r"There are (?:several|many) (?:more )?objects here\.", "(passed a pile on the way)", t)
+                            for t in msgs]
             msgs += m
             now = (int(game.obs["blstats"][0]), int(game.obs["blstats"][1]))
             if self.rev >= 5:

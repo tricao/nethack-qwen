@@ -822,3 +822,40 @@ exits" behind boulders (8, 16); stale items and a stale unseen-monster mark (7, 
 (18); no pack weight shown (17).
 
 Players sent two commands in one message in 14 of the 18 legs.
+
+## opus-g97 (revision 25)
+
+`opus-g97`: a lawful human Valkyrie on seed 97, 14 legs. Dead at move 1,096, turn 7,123, XP level 11, score 47,794;
+deepest Dlvl 25 (the Castle). It got Excalibur on the first dip, lost a shield of reflection to an unknown scroll
+(destroy armor), dug down past Medusa from her arrival island, and reached the Castle at move 958 with no wand of
+opening and no levitation. With the drawbridge shut it climbed the Castle's upstairs at 94/94 HP. Those stairs come
+out beside Medusa on Dlvl 24, and her gaze turned it to stone on arrival. Nothing in the view said so.
+
+| Problem (legs) | Revision 26 | Checked |
+|---|---|---|
+| `go_up_stairs` in the Castle with no Medusa warning (14) | withheld unless blind or wearing reflection, with the reason | replayed at move 1,096: not offered, reason shown |
+| `sit_on_throne` not offered on a throne under a pile, on revision 25 (9) | found: the throne line is printed above the list's header, which the look skipped | replayed at move 678: offered |
+| The 12-monster list left out monsters next to the player in a zoo (8, 11) | adjacent monsters come first | replayed at move 825: floating eye, kobold mummy and leprechaun listed |
+| No `zap_K_east` at the drawbridge for an unknown wand (13, 14) | offered for unidentified wands | replayed at move 1,014 |
+| `climb_out` always went north (14) | `climb_out_<direction>` | replayed at move 1,093: south, out in 3 turns |
+| A carrot never offered while blind: about 55 moves blind (8) | `eat_` for a carrot while blind | replayed at move 576 |
+| `move_south` onto a known level teleporter with no warning (7) | the step's description names the trap | replayed at move 556 |
+| `engrave_elbereth` offered on an altar under an item (7) | withheld | replayed at move 546 |
+| `fight_M1` at another monster while held by a mimic: 12 wasted tries (9) | the game allows only the holder to be attacked: the fight stops at once and says so | replayed at move 683: one try, then stopped with the reason |
+| Steps and walks refused onto a clear square, probably an old unseen-monster mark (13, 14) | marks older than 5 moves with no attack no longer block; a walk strikes at one and goes on | not reproduced: the mark tested at move 1,010 was a real monster. The strike itself is not replayed |
+| "Many objects here" with one item listed (14) | not a listing bug: the message came from a square walked over. Such messages are now marked "(passed a pile on the way)" | replayed at move 1,047 (cause only) |
+| Smaller: goblin "HITS HARD 12" (1), "HOLDS ON" stated as certain (2), `read_` of teleportation while confused (13), "trouble removing" by hand (10), no reason for missing `eat_` (8) | each changed | not replayed |
+
+Not fixed, and why: a shopkeeper in the door stops walks, and `descend` waited beside a mimic (1, 2); selling
+needs `key_y` and thrown items are sold to the shop without warning (1, 2); `explore_auto` walks past items (4);
+`eat_corpse_here` missing for a fresh violet fungus (4); `search_hidden` re-searching overlapping squares and losing
+a dead end after an interruption (6); "last ate" not updated after an interrupted meal (5, 6); nothing but `pray`
+and `eat_` while Weak (6); `wait_long` not stopping when hallucination ends (6); a magic portal not listed among the
+traps and a walk ending on it (7); blind exploring a square at a time (8); a blocking monster not named when an
+explore target can't be reached (5, 8); a pit found by searching listed as an unseen monster (9); graffiti with a
+question mark taken for a prompt (9); a boulder push reported as 0 squares (9); no sideways digging (14);
+`dig_down` offered in the Castle before its drawbridge is seen (12); monster detection results not shown (13);
+stale item piles after a monster took things (11); the zoo listed under shops (11); no zap or throw at a monster in
+line beyond 3 squares in one case (11); `goto_` failing on a walked route (14: not reproduced).
+
+Players sent two commands in one message in 12 of the 14 legs.
