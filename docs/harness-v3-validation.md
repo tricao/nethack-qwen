@@ -954,3 +954,33 @@ list dropping an Elvenking for bugbears (10); a wand named by the engrave test s
 wounded legs not named as the cause of Burdened (11, 13).
 
 Players sent two commands in one message in 19 of the 21 legs.
+
+## opus-g101 (revision 29)
+
+`opus-g101`: a lawful human Valkyrie on seed 101, 30 legs. Alive at the relay's limit: Dlvl 25 (the Castle), move
+2,400, turn 27,113, XP level 11, HP 70/70, score 63,992. It reached the Castle at move 1,168 by digging past Medusa
+and learned the knock spell there, which lowers the drawbridge. From then until move 2,400 it stood before the
+raised bridge: the interface had no action to cast a spell. Every one of the last 16 reports names this as the
+blocker. It lived on prayers for hunger.
+
+| Problem (legs) | Revision 30 | Checked |
+|---|---|---|
+| No cast action for a known spell (15-30) | `cast_<spell>` actions with the game's fail rate and Pw cost; a spell that fails 100% as dressed is listed with the reason | replayed at move 2,400: knock is listed as failing 100%; after taking off shield, cloak and mithril it is offered at 57%, and `cast_knock_east` gave "You see a drawbridge coming down!" |
+| `wait_long` runs on after Elbereth smudges (25-28) | it stops, as `rest_full` does | not replayed |
+| `wait_long` missing while Hungry, with no reason (4, 6, 22-24, 26, 28) | offered while Hungry; it stops at Weak | not replayed |
+| `fight_` stopped for a poisoning the character resists (10) | it does not | not replayed |
+| The Castle text does not name knock (30) | it does | replayed at move 2,400 |
+| "unexplored unexplored spot" (11) | fixed | not replayed |
+| Old corpses called "dead before it rose as a zombie" (17): a revision 28 slip | "old, long dead" | not replayed |
+
+Not fixed (the main ones): no zap or throw at a xorn inside a wall square (20, 21, 23); wands can be dropped only
+when the pack is full or the character Burdened, and cannot be zapped at floor items (16, 18, 20-23); "asleep or
+waiting?" on awake monsters, and sleeping soldiers counted as active (12, 26); stale unseen-monster and RECENTLY
+SEEN lines after a kill (6, 8, 19, 25, 28); a walk into a peaceful or unseen monster (25, 28); `explore_N` ending
+away from its listed target (10, 13, 14); `explore_auto` stopping for an item just dropped (9, 15, 17) and not for
+food (1, 3); held by a monster, flee and stairs still offered (10); the level-teleport prompt takes no digits (16);
+a bag's and the incubus's prompts answered by hand (12, 19); worn gloves shown "(being worn; slippery)" treated as
+not worn (24); no reason shown when `eat_corpse_here` is withheld (3, 7, 29); NAVIGATION suggesting hidden stairs
+in the Castle (15, 27-30).
+
+Players sent two commands in one message in 27 of the 30 legs.

@@ -22,7 +22,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 29  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 30  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -249,6 +249,11 @@ HARNESS3_REV = 29  # 2: flee stops when hit; Weak or worse with prayer safe offe
 #                      when the monster "turns to flee" but stays; rings and weapons stay usable in a
 #                      polymorph form with hands; a levitation item can't be taken off over water; dig_down
 #                      is withheld in the Castle and where the floor is too hard; a dug pit counts as a pit
+#                  30: from opus-g101 (alive at the 30-leg limit on Dlvl 25, the Castle, score 63,992: stuck
+#                      1,200 moves before a drawbridge while knowing the knock spell): cast_<spell> actions
+#                      with the game's own fail rate and Pw cost, at monsters in line, at doors and the
+#                      drawbridge, on yourself; wait_long is offered while Hungry and stops when Elbereth
+#                      smudges; fight_ no longer stops for a poisoning you resist
 
 M1_POIS, M1_ACID, M1_NOHANDS, M1_CONCEAL = 0x10000000, 0x8000000, 0x2000, 0x80
 TOUCH_STONES = {"cockatrice", "chickatrice"}  # rev 7: walks keep a square away from these where they can
@@ -485,6 +490,20 @@ VALUABLE = {nh.WAND_CLASS: "wand", nh.RING_CLASS: "ring", nh.AMULET_CLASS: "amul
 POISON_BITERS29 = {"Baalzebub", "Geryon", "Medusa", "Orcus", "bone devil", "centipede", "cobra", "couatl",
                    "giant spider", "jellyfish", "killer bee", "pit viper", "quasit", "queen bee", "rabid rat",
                    "scorpion", "snake", "soldier ant", "vampire bat", "water moccasin"}
+# rev 30: spells (spell.c): which take a direction, and which of those are aimed at a monster
+SPELL_AT_MON = {"force bolt", "magic missile", "sleep", "cone of cold", "fireball", "drain life", "finger of death",
+                "slow monster", "polymorph", "cancellation", "teleport away", "turn undead"}
+SPELL_SELF = {"healing", "extra healing"}
+SPELL_DIR = SPELL_AT_MON | SPELL_SELF | {"knock", "wizard lock", "dig", "stone to flesh"}
+SPELL_NOTE = {"knock": "opens locked doors and boxes and LOWERS A RAISED DRAWBRIDGE", "force bolt": "2d12 damage; it "
+              "DESTROYS a drawbridge", "sleep": "a ray that puts monsters to sleep; it bounces",
+              "healing": "heals you d8 per 2 levels", "extra healing": "heals you well",
+              "identify": "identifies pack items", "remove curse": "uncurses what you wear and wield",
+              "magic mapping": "maps the level", "detect monsters": "shows every monster on the level",
+              "cause fear": "monsters near you flee", "haste self": "makes you fast for a while",
+              "levitation": "you float for a while (over water too)", "cure blindness": "ends blindness",
+              "cancellation": "strips a monster's special attacks", "cone of cold": "a ray of cold; it bounces",
+              "magic missile": "a ray, 2d6 or more; it bounces"}
 UNICORN_OF = {1: "white unicorn", 0: "gray unicorn", -1: "black unicorn"}
 SEDUCE = {"incubus": "SEDUCES: takes off your armor piece by piece and may drain a level or energy - kill it at "
                      "range or fast; it is not after your HP",
@@ -1031,7 +1050,8 @@ class H3:
         if age <= 50:
             return f"aging, died {age} turns ago: may be rotten, you can pass out"
         if self.rev >= 28 and age >= 900:
-            return "old: it was long dead before it rose as a zombie or mummy: unsafe"  # (it said "died 1000 turns ago" on turn 53)
+            return ("old: it was long dead before it rose as a zombie or mummy: unsafe" if self.rev < 30 else
+                    "old, long dead: unsafe")  # (it said "died 1000 turns ago" on turn 53)
         return f"old, died {age} turns ago: unsafe"
 
     def corpse_ok(self, obs, name, age):
@@ -1450,7 +1470,9 @@ class H3:
                     lines.append("THIS IS THE CASTLE (a drawbridge is on this level): no teleporting works here and the "
                                  "floor can't be dug. The drawbridge is the way in: a wand of opening zapped at it "
                                  "from straight in front lowers it (zap_<wand>_<direction> appears when you are in "
-                                 "line, within 8 squares); a wand of striking or force bolt destroys it. Soldiers, "
+                                 "line, within 8 squares); a wand of striking or force bolt destroys it" + (
+                                     "; the KNOCK spell lowers it too (cast_knock_<direction>, in line)"
+                                     if self.rev >= 30 else "") + ". Soldiers, "
                                  "sea monsters in the moat (stay a square off the water) and a court inside. There "
                                  "are NO downstairs: the way on is a trap door at the far east end, into Gehennom "
                                  "(fire resistance needed). The tower in a corner holds a wand of wishing")
@@ -2696,6 +2718,8 @@ class H3:
             acts = self.rev27_actions(obs, acts, inv, hostile, adjacent)
         if self.rev >= 29:
             acts = self.rev29_actions(obs, acts, inv, hostile, adjacent)
+        if self.rev >= 30:
+            acts = self.rev30_actions(obs, acts, inv, hostile, adjacent)
         food = [t for t in self.here if (FOOD_RE12 if self.rev >= 12 else FOOD_RE).search(t)]
         if food and len(food) < len(self.here) and "pick_up_all" in acts:
             acts["pick_up_food"] = "pick up only the food here: " + "; ".join(food)[:100]
@@ -3134,6 +3158,100 @@ class H3:
                                     + "); not yet: " + ", ".join(rest))
         return acts
 
+    def known_spells(self):
+        """Rev 30: the spells the character knows, from the game's + menu (no game time): (letter, name, level,
+        fail %) each. Asked again when the inventory changes (armor changes the fail rate) and every 25 moves."""
+        game = self.game
+        key = (bytes(game.obs["inv_strs"].tobytes()), self.tracker.step // 25, getattr(self, "spell_news", 0))
+        cached = getattr(self, "_known_spells", None)
+        if cached and cached[0] == key:
+            return cached[1]
+        out = []
+        game.press("+")
+        screen = A.screen_text(game.obs)
+        if "Currently known spells" in screen:
+            for mm in re.finditer(r"(?m)\b([a-zA-Z]) - ([a-z ]+?)\s+(\d)\s+[a-z]+\s+(\d+)%", screen):
+                out.append((mm.group(1), mm.group(2).strip(), int(mm.group(3)), int(mm.group(4))))
+        for _ in range(3):
+            if re.search(r"Currently known spells|\(end\)|--More--|\(\d+ of \d+\)", A.screen_text(game.obs)):
+                game.press("\x1b")
+        self._known_spells = (key, out)
+        return out
+
+    def cast(self, name, key):
+        """Rev 30: cast a known spell; key is the direction key, "." for yourself, or None for no direction."""
+        game = self.game
+        spell = next((sp for sp in self.known_spells() if sp[1] == name), None)
+        if spell is None:
+            return f"(you don't know {name})", None
+        pw0 = int(game.obs["blstats"][14])
+        game.press("Z")
+        game.press(spell[0])
+        if "direction" in A.screen_text(game.obs).splitlines()[0].lower():
+            game.press(key or ".")
+        ok, msgs = self.settle()
+        if ok:
+            msgs += self.clear_display()
+        used = pw0 - int(game.obs["blstats"][14]) if not game.done else 0
+        failed = any(re.search(r"You fail to cast the spell correctly", t) for t in msgs)
+        tail = ("(THE CAST FAILED: half the Pw is spent and nothing happens - try again)" if failed else
+                f"(cast: {used} Pw used" + ("" if any(t.strip() for t in msgs) else "; no visible effect") + ")")
+        return " | ".join(msgs + [tail]), None
+
+    def rev30_actions(self, obs, acts, inv, hostile, adjacent):
+        """Rev 30 (from opus-g101, stuck 1,200 moves at the Castle knowing knock): casting spells."""
+        bl = obs["blstats"]
+        x, y, pw, cond, glyphs = int(bl[0]), int(bl[1]), int(bl[14]), int(bl[25]), obs["glyphs"]
+        if int(bl[15]) <= 0 or self.poly:
+            return acts
+        spells = self.known_spells()
+        if not spells:
+            return acts
+        if cond & nh.BL_MASK_STUN or int(bl[21]) >= WEAK or int(bl[22]) >= 3:
+            self.why.append("cast_: not while stunned, Weak from hunger or overloaded")
+            return acts
+        armor = ("the fail rate comes from what you wear: a shield (worst), metal body armor, a metal helm, gauntlets "
+                 "and metal boots each raise it - take them off (shield and body armor first) and it is read again")
+        in_line = [(i, m, self.in_line(obs, m)) for i, m in hostile if m["name"] != "unseen monster"]
+        in_line = [(i, m, d) for i, m, d in in_line if d][:3]
+        for letter, name, lv, fail in spells:
+            tok, cost = name.replace(" ", "_"), 5 * lv
+            if fail >= 100:
+                self.why.append(f"cast_{tok} (you know {name}: {SPELL_NOTE.get(name, 'a spell')}): it FAILS 100% as "
+                                f"you are dressed now - {armor}")
+                continue
+            if cost > pw:
+                self.why.append(f"cast_{tok}: needs {cost} Pw, you have {pw} (Pw comes back slowly as turns pass)")
+                continue
+            what = (f"cast {name} (level {lv}, {cost} of your {pw} Pw; it FAILS {fail}% of the time, a failed try "
+                    f"costs {cost // 2} Pw and a turn" + (f"; {SPELL_NOTE[name]}" if name in SPELL_NOTE else "")
+                    + (f"; {armor}" if fail >= 40 else "") + ")")
+            if name not in SPELL_DIR:
+                acts[f"cast_{tok}"] = what
+            elif name in SPELL_SELF:
+                acts[f"cast_{tok}"] = what + " on yourself"
+            elif name in SPELL_AT_MON:
+                for i, m, d in in_line:
+                    acts[f"cast_{tok}_at_M{i}"] = what + f" at M{i} {m['name']} ({d})"
+            if name in ("knock", "force bolt"):
+                for d, (dx, dy, _) in A.DIRS.items():
+                    for i in range(1, 9):
+                        cx, cy = x + dx * i, y + dy * i
+                        if not (0 <= cy < glyphs.shape[0] and 0 <= cx < glyphs.shape[1]):
+                            break
+                        c = A.cmap_at(glyphs, cx, cy)
+                        if c in (37, 38):
+                            acts[f"cast_{tok}_{d}"] = what + f" {d} at the raised drawbridge: " + (
+                                "it LOWERS the bridge" if name == "knock" else "it DESTROYS the bridge")
+                            break
+                        if i == 1 and c in A.CLOSED_DOORS and not (dx and dy):
+                            acts[f"cast_{tok}_{d}"] = what + f" {d} at the door there: " + (
+                                "it unlocks it" if name == "knock" else "it smashes it")
+                            break
+                        if c in A.IMPASSABLE - {32, 34, 41} or nh.glyph_is_monster(int(glyphs[cy, cx])):
+                            break
+        return acts
+
     def known_scrolls(self):
         """Rev 24: scroll types the character has identified, from the game's discoveries list (\\ takes no game
         time); asked again only when the inventory changes."""
@@ -3326,6 +3444,10 @@ class H3:
                     "(up to 30 HP), a lost point of an attribute, a court of monsters summoned around you, a random "
                     "teleport, blindness or confusion, cursed items; often nothing. The throne may vanish after "
                     "any result (1 in 3). Sit at full HP with an escape ready")
+        if self.rev >= 30 and not hostile and int(bl[21]) == HUNGRY and "search_here" in acts:
+            out["wait_long"] = ("wait where you stand for up to 200 turns (searching as you wait); it stops as soon as "
+                                "anything happens, when you turn Weak, or when your Elbereth smudges. You are Hungry: "
+                                "worth it only to reach Weak with a safe prayer ready (prayer then fixes the hunger)")
         if not hostile and int(bl[21]) < HUNGRY and "search_here" in acts:
             out["wait_long"] = ("wait where you stand for up to 200 turns (searching as you wait), e.g. until a prayer "
                                 "is safe again; stops as soon as anything happens and costs 200 turns of food"
@@ -3382,6 +3504,7 @@ class H3:
         depth, x, y, t0 = int(bl[12]), int(bl[0]), int(bl[1]), int(bl[20])
         watch = Watch(self)
         msgs, why = [], None
+        on_elb = (self.engraving or "").strip().lower() == "elbereth"
         while int(game.obs["blstats"][20]) - t0 < 200 and not why:
             t1 = int(game.obs["blstats"][20])
             for k in "20s":
@@ -3394,6 +3517,11 @@ class H3:
                 why = "the game would not wait"
                 break
             why = watch.check([t for t in m if "You stop searching" not in t])
+            if self.rev >= 30 and not why and on_elb and not int(game.obs["blstats"][25]) & nh.BL_MASK_BLIND:
+                self._looked = None
+                self.look()
+                if self.engraving.strip().lower() != "elbereth":
+                    why = "the Elbereth engraving is smudged (engrave it again)"
             last = self.tracker.last_pray_turn
             if self.rev >= 25 and not why and last >= 0 and t1 < last + 1000 <= int(game.obs["blstats"][20]):
                 why = "1000 turns have passed since your last prayer: it is safe again"
@@ -3547,6 +3675,17 @@ class H3:
                     self.no_dig.add(depth)
                     msgs.append("(the floor here can't be dug through: only a pit)")
             return " | ".join(msgs) or "(zapped)", None
+        m = re.fullmatch(r"cast_([a-z_]+?)(?:_at_M(\d+)|_(north|south|east|west|northeast|northwest|southeast|"
+                         r"southwest))?", action) if self.rev >= 30 and action.startswith("cast_") else None
+        if m:
+            key = None
+            if m.group(2):
+                mon = self.mons[int(m.group(2)) - 1]
+                sx, sy = (mon["dx"] > 0) - (mon["dx"] < 0), (mon["dy"] > 0) - (mon["dy"] < 0)
+                key = next(k for dx_, dy_, k in A.DIRS.values() if (dx_, dy_) == (sx, sy))
+            elif m.group(3):
+                key = A.DIRS[m.group(3)][2]
+            return self.cast(m.group(1).replace("_", " "), key)
         m = re.fullmatch(r"zap_(\w)_at_self", action)
         if m and self.rev >= 17:
             game.press("z")
@@ -4347,7 +4486,8 @@ class H3:
                 break
             stuck = next((re.search(r"You cannot escape from (?:the )?([^!]+)!", t) for t in m
                           if "You cannot escape from" in t), None) if self.rev >= 26 else None
-            if self.rev >= 27 and any(re.search(r"was poisoned|You feel (very )?(weaker|sick)", t) for t in m):
+            if self.rev >= 27 and any(re.search(r"was poisoned|You feel (very )?(weaker|sick)", t) for t in m) and not (
+                    self.rev >= 30 and (self.poison_res(game.obs) or any("poison doesn't seem to affect" in t for t in m))):
                 msgs.append("(stopped: you were POISONED - about 1 poisoning in 30 kills outright whatever your HP: "
                             "choose again)")
                 break
@@ -4779,6 +4919,9 @@ class H3:
             bl = obs["blstats"]
             depth, x, y = int(bl[12]), int(bl[0]), int(bl[1])
             self.hp_lost = (getattr(self, "hp_shown", None) or int(bl[10])) - int(bl[10])
+            if self.rev >= 30 and re.search(r"You (learn|add) |to your repertoire|You know .* (quite )?well already|"
+                                            r"knowledge of .* is (keener|restored)|You have .* learned", joined):
+                self.spell_news = getattr(self, "spell_news", 0) + 1
             if self.rev >= 29 and re.search(r"You dig a pit in the", joined):
                 self.in_pit, self.pit_at = True, (depth, x, y)
             if self.rev >= 29 and re.search(r"here is too hard to dig in|too hard to dig in", joined):
@@ -5336,7 +5479,8 @@ class H3:
                     else "corridor" if c in A.CORRIDORS else "dark area" if c == 20
                     else "unseen part of a room" if c in A.FLOORS else
                     ("passage (an item lies there)" if self.rev >= 5 and nh.glyph_is_object(int(glyphs[yy, xx]))
-                     else "passage (something is standing there)") if c is None else "unexplored spot")
+                     else "passage (something is standing there)") if c is None else
+                    ("unexplored spot" if self.rev < 30 else "spot"))
             cands.append((d, xx, yy, kind))
         cands.sort(key=lambda c_: c_[:4])
         if self.rev >= 17:  # rev 17: of two exits equally near, the one facing more unexplored squares (the corridor
