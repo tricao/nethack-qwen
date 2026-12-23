@@ -6,10 +6,12 @@ logged reason, action and note (runs/<name>.jsonl), in the JSON format Qwen alre
 
 Filters: moves whose action wasn't offered, placeholder reasons, the last DEATH_CUT moves before a
 death, the last ABANDON_CUT moves of an abandoned game, junk typed into text prompts, and long
-streaks of the same waiting action (only the first few are kept).
+streaks of the same waiting action (only the first few are kept), and (--stuck N) moves made after the game
+had gone N moves without reaching a new deepest level (the long waits before Medusa or a raised drawbridge).
 
 Usage:  .venv/bin/python build_dataset.py [--models opus,sonnet,haiku] [--workers 6]
-Output: datasets/<model>.jsonl (one chat example per line) and datasets/stats.json
+        .venv/bin/python build_dataset.py --models opus --harness 3 --stuck 300 --out datasets/v3
+Output: <out>/<model>.jsonl (one chat example per line) and <out>/stats.json (out defaults to datasets)
 """
 import argparse
 import collections
@@ -23,7 +25,9 @@ from multiprocessing import Pool
 DEATH_CUT = 25
 ABANDON_CUT = 50
 STREAK_KEEP = 3
-WAIT_ACTIONS = {"search", "search_10", "rest_20", "wait"}
+WAIT_ACTIONS = {"search", "search_10", "rest_20", "wait",
+                "wait_long", "wait_turn", "search_hidden", "search_here", "rest_full"}  # harness v3 names
+STUCK_AFTER = 0  # --stuck: drop moves made more than this many moves after the deepest level last rose (0 = off)
 
 
 def replay_prompts(name):
@@ -94,9 +98,16 @@ def build_game(name):
     cut_from = n - DEATH_CUT if died else (n - ABANDON_CUT if abandoned else n)
     dropped = collections.Counter()
     examples, streak, prev = [], 0, None
+    deepest, deepest_at = 0, 0
     for m in moves:
         log = logged.get(m["step"])
         reason = (log or {}).get("reason", "")
+        d = (log or {}).get("depth") or 0
+        if d > deepest:
+            deepest, deepest_at = d, m["step"]
+        if STUCK_AFTER and m["step"] - deepest_at > STUCK_AFTER:
+            dropped["no new depth for a long time"] += 1
+            continue
         if m["step"] > cut_from:
             dropped["near death/abandon"] += 1
             continue
@@ -134,6 +145,11 @@ def build_game(name):
                             "dropped": dict(dropped)}
 
 
+def _set_stuck(n):
+    global STUCK_AFTER
+    STUCK_AFTER = n
+
+
 def ensure_fixed_clock():
     """Replay under the same frozen clock play_cli.py's game servers use, or games can replay differently
     (NetHack's moon phase and night-time checks read the wall clock). The shim must be preloaded at process
@@ -150,14 +166,21 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", default="opus,sonnet,haiku")
     ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--harness", type=int, default=None, help="only games played on this harness version")
+    ap.add_argument("--stuck", type=int, default=0, help="drop moves made this long after the last new deepest level")
+    ap.add_argument("--out", default="datasets", help="output directory")
     args = ap.parse_args()
+    global STUCK_AFTER
+    STUCK_AFTER = args.stuck
     models = args.models.split(",")
     names = sorted(os.path.basename(p)[:-len(".state.json")] for p in glob.glob("runs/*.state.json"))
     names = [n for n in names if n.split("-")[0] in models]
-    os.makedirs("datasets", exist_ok=True)
-    files = {m: open(f"datasets/{m}.jsonl", "w") for m in models}
+    if args.harness is not None:
+        names = [n for n in names if json.load(open(f"runs/{n}.state.json")).get("harness", 1) == args.harness]
+    os.makedirs(args.out, exist_ok=True)
+    files = {m: open(f"{args.out}/{m}.jsonl", "w") for m in models}
     stats, actions = {}, collections.defaultdict(collections.Counter)
-    with Pool(args.workers) as pool:
+    with Pool(args.workers, initializer=_set_stuck, initargs=(args.stuck,)) as pool:
         for name, examples, st in pool.imap_unordered(build_game, names):
             model = name.split("-")[0]
             for ex in examples:
@@ -169,14 +192,15 @@ def main():
         f.close()
     chars = collections.defaultdict(list)
     for m in models:
-        for line in open(f"datasets/{m}.jsonl"):
+        for line in open(f"{args.out}/{m}.jsonl"):
             ex = json.loads(line)
             chars[m].append(sum(len(x["content"]) for x in ex["messages"]))
     totals = {m: {"examples": sum(actions[m].values()),
                   "avg_chars": round(sum(chars[m]) / max(1, len(chars[m]))),
                   "max_chars": max(chars[m], default=0),
                   "top_actions": actions[m].most_common(15)} for m in models}
-    json.dump({"totals": totals, "games": stats}, open("datasets/stats.json", "w"), indent=1)
+    json.dump({"totals": totals, "games": stats, "options": {"harness": args.harness, "stuck": args.stuck}},
+              open(f"{args.out}/stats.json", "w"), indent=1)
     print(json.dumps(totals, indent=1))
 
 

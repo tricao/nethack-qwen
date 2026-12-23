@@ -39,12 +39,15 @@ def main():
 
     rows = collections.defaultdict(list)  # game -> lines
     for m in MODELS:
+        if not os.path.exists(os.path.join(args.src, f"{m}.jsonl")):
+            continue  # a set built for one teacher only
         for line in open(os.path.join(args.src, f"{m}.jsonl")):
             rows[json.loads(line)["meta"]["game"]].append(line)
     val_games = set()
     for m in MODELS:
         games = sorted((g for g in rows if g.split("-")[0] == m), key=lambda g: hashlib.sha256(g.encode()).hexdigest())
-        val_games.update(games[:max(1, math.ceil(len(games) * VAL_FRACTION))])
+        if games:
+            val_games.update(games[:max(1, math.ceil(len(games) * VAL_FRACTION))])
 
     os.makedirs(out)
     counts = {}

@@ -1888,6 +1888,7 @@ def main():
     ap.add_argument("--history", type=int, default=8, help="recent moves to remember")
     ap.add_argument("--delay", type=float, default=0.0, help="extra seconds between moves")
     ap.add_argument("--quiet", action="store_true", help="no live screen")
+    ap.add_argument("--h3-rev", type=int, default=None, help="pin the harness v3 revision (default: the newest)")
     args = ap.parse_args()
     args.model = CLAUDE_ALIASES.get(args.model, args.model)
 
@@ -1895,7 +1896,7 @@ def main():
         from dotenv import load_dotenv
         load_dotenv()  # reads ANTHROPIC_API_KEY from .env if present
     sess = Session(args.seed, args.basic, args.history, role=args.role, harness=args.harness, race=args.race,
-                   align=args.align)
+                   align=args.align, harness3_rev=args.h3_rev)
     cost = 0.0
     os.makedirs("runs", exist_ok=True)
     tag = args.model.replace(":", "-") + ("-basic" if args.basic else "")
@@ -1947,7 +1948,7 @@ def main():
             time.sleep(args.delay)
 
     summary = {"summary": True, "model": args.model, "think": args.think, "basic": args.basic, "seed": args.seed, "role": args.role, "race": args.race, "align": args.align,
-               "harness": args.harness, "effort": args.effort if args.model.startswith("claude-") else None, "cost_usd": round(cost, 4),
+               "harness": args.harness, "harness3_rev": args.h3_rev, "effort": args.effort if args.model.startswith("claude-") else None, "cost_usd": round(cost, 4),
                "stop_reason": stop_reason, **sess.summary(), "minutes": round((time.time() - t0) / 60, 1)}
     log.write(json.dumps(summary) + "\n")
     log.close()
