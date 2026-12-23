@@ -999,3 +999,36 @@ now withheld unless Medusa was seen on another level. Replayed with a switch at 
 
 Not fixed: the first part of a 30-item pile missing from ON THIS SQUARE (2,432-2,433) and `pick_up_N` stopping
 at 20; the invisible-monster warning one move after its death (2,439); a crumbled boulder still listed (unsure).
+
+## Batch opus-g102 to opus-g106 (revision 31, no changes in between)
+
+| Game | End | Deepest | Moves | Score |
+|---|---|---|---|---|
+| 102 | dead: soldier ants after a yellow light's blindness | 8 | 448 | 3,678 |
+| 103 | alive at the cap, outside the Castle's raised drawbridge for 870 moves | 28 | 2,400 | 107,741 |
+| 104 | dead in the Castle: storm giant with a wand of fire, and a xorn | 26 | 1,236 | 49,026 |
+| 105 | alive at the cap in Gehennom (Medusa killed, drawbridge destroyed, Valley crossed) | 28 | 2,400 | 213,650 |
+| 106 | dead: vault guard, no way to drop gold | 2 | 16 | 54 |
+
+All 83 leg reports were tallied by problem. No report blames a death on false information. Revision 32 takes only
+the groups that blocked play in more than one game:
+
+- no `drop_` unless Burdened (16 legs, four games; fatal in 106; wands could not be polypiled in 105);
+- the Castle's upstairs: revision 31 refused them in 105 for five legs although Dlvl 24 was an ordinary level
+  (Medusa on 21 had been bypassed by digging and so never "seen"); in 103 they needed a blindfold and the towel
+  could not be put on (nine legs);
+- wands: a recharged wand kept its "empty" mark (103); no zap of an unknown wand at a door (13 legs);
+- walks along the moat and over known traps (11 legs, 3 to 18 HP each);
+- automatic answers: the Castle wand of wishing's charge lost to an engrave test (105), a bugle played (104).
+
+Water seen per level in six replayed games (100, 101, 103, 104, 105, 94): Medusa's level 316 to 715 squares on
+the first view, every other level 0, the Castle's moat at most 94. The threshold is 100.
+
+Checked on replays with a switch to revision 32: `drop_gold` at 106 move 8 (drops 164 gold; gold pick-ups hidden
+after); `put_on_h` (towel) and 35 `drop_` actions at 103 move 2,400; `engrave_test_D` at 105 move 1,874 now gives
+"U - a gray dragon scale mail"; the bugle warning at 104 move 1,196. Not replayed: the recharged-wand mark, the
+zap at a door, the walk changes.
+
+Not taken (noise, not blockers): stale lines about dead monsters (17 legs), exits missing from the explore list
+(17), `explore_N` overshooting (16), prompts answered one key per move (15), harmless messages stopping rests
+(17), list caps, overstated TOGETHER figures. Players sent two commands in one message in 74 of 83 legs.

@@ -1,6 +1,6 @@
 # Harness v3: action design
 
-Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 31, behind
+Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 32, behind
 `--harness 3` on `agent.py` and `play_cli.py`. Sections 3-9 describe the harness as built; section 12 lists the
 changes made during review, and section 13 how the build differs from the reviewed design and what is not built yet.
 
@@ -366,7 +366,7 @@ pets beyond swapping places. These can come later if games reach them.
 
 ## 13. Implementation status
 
-`harness3.py`, revision 31 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
+`harness3.py`, revision 32 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
 behind its revision, so older games replay exactly as they were played.
 
 | Revision | Change |
@@ -402,6 +402,7 @@ behind its revision, so older games replay exactly as they were played.
 | 29 | from `opus-g100` (dead on Dlvl 29, the Castle, at move 1,664, score 74,861: a soldier's wand of lightning destroyed its ring of levitation over the moat). Medusa's level is no longer taken to be the level above the Castle: up to three ordinary levels can lie between, and Dlvl 28 was explored blindfolded for about 150 moves. The Castle's upstairs are withheld only when the level above is Medusa's or has not been visited. The poisonous-attack list is read from `monst.c` (revision 27's was wrong for the homunculus, giant beetle and others, and missed the vampire bat). Revision 28's crowded fight stop now needs HP lost in that round, and TOGETHER leaves out monsters that have stood still for 3 moves without acting. Putting on armor no longer resets "last ate" (a revision 27 slip, `agent.py`). Walks ignore a monster picking things up, attribute messages and floating over a pit. `fight_` goes on when the monster "turns to flee" but stays. In a polymorph form with hands, `put_on_`, `remove_` and `wield_` stay. A levitation item can't be taken off over water. `dig_down` is withheld in the Castle and where the game said the floor is too hard. A pit you dug counts as a pit. |
 | 30 | from `opus-g101` (alive at the 30-leg limit on Dlvl 25, the Castle, score 63,992; it stood before the raised drawbridge for about 1,200 moves knowing the knock spell, with no action to cast it). `cast_<spell>` actions: the known spells are read from the game's `+` menu (no game time) with the game's own fail rate; attack spells are offered at monsters in line (`cast_<spell>_at_M<n>`), knock and force bolt at an adjacent closed door or a raised drawbridge in line (`cast_knock_<direction>`), healing on yourself, the rest without a direction. A spell that fails 100% in the current armor, or that costs more Pw than you have, is listed under NOT OFFERED NOW with the reason. `wait_long` is offered while Hungry and stops when the Elbereth under you smudges. `fight_` no longer stops for a poisoning you resist. The Castle text names knock. |
 | 31 | from `opus-g101`'s last leg on revision 30 (knock lowered the drawbridge on the first cast; dead at move 2,450, score 73,002, stoned by Medusa after climbing the Castle's upstairs at 22/70 HP) | `go_up_stairs` in the Castle is withheld, with the reason, unless Medusa has been seen on another level; revision 29 offered it once the level above had been passed through, even for 3 moves. |
+| 32 | from the five-game batch `opus-g102` to `opus-g106` on revision 31 (two alive at the cap with 213,650 and 107,741; dead on Dlvl 8, 26 and 2), limited to what blocked play in more than one game | `drop_<l>` for anything in the pack when no hostile is adjacent, and `drop_gold` (with the vault guard's instructions; gold pick-ups hidden while he leads you out). `put_on_<l>` for a towel or blindfold. The Castle's upstairs are judged by the water seen on the level above (Medusa's shows 300+ water squares at first sight, other levels none), not by whether Medusa was seen; free once she is dead. A recharged wand loses its "empty" mark; an unknown wand can be zapped at an adjacent closed door or boulder. Walks keep one square off water when another way exists and stop in front of a known trap that is the only way on. The engrave test answers a wand of wishing's prompt; a bugle carries a warning. |
 
 A running game can move to a newer revision: `"harness3_rev_from": {"21": 2400}` in its state file means revision 21 from its 2,401st move on; the moves before it replay at the revision they were played with. `opus-g92` was moved this way so it could use `sit_on_throne`.
 

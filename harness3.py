@@ -16,13 +16,15 @@ exits, hidden-passage spots and locked doors from that. Every rev-3 change is be
 import re
 from collections import Counter
 
+import numpy as np
+
 from nle import nethack as nh
 
 import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 31  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 32  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -529,6 +531,7 @@ MAX_HIT20 = {"plains centaur": 6, "forest centaur": 14, "mountain centaur": 22, 
              "giant zombie": 16, "human mummy": 12, "ettin mummy": 16, "cockatrice": 3}
 HORN_RE = r"\b(fire|frost) horn\b"
 NODIR_WAND = r"wand of (create monster|light|secret door detection|enlightenment|wishing)\b"
+MEDUSA_WET = 100  # rev 32 (six replayed games: 316-715 at first sight, 0 on other levels, Castle moat 94): marks Medusa's level
 NO_CROSS = r"\b(hole|trap door|level teleporter|magic portal)\b"  # rev 18: traps a walk never crosses
 
 
@@ -718,6 +721,9 @@ class H3:
         self.still = {}             # rev 9: (depth, name) -> (x, y, step first seen there)
         self.all_mons = []          # rev 9: every monster on the map now
         self.empty_wands = set()    # rev 9: inventory texts of wands that said "Nothing happens"
+        self.wet_seen = {}          # rev 32: depth -> most water squares seen at once (Medusa's level is mostly water)
+        self.medusa_dead = False    # rev 32
+        self.vault_guard = None     # rev 32: (depth, step) a vault guard was last seen
         self.no_dig = set()         # rev 9: depths where digging down only makes a pit
         self.medusa_depth = None    # rev 9: the level where Medusa was seen
         self.hard_floor = set()     # rev 29: levels where the game said the floor is too hard to dig in
@@ -2720,6 +2726,8 @@ class H3:
             acts = self.rev29_actions(obs, acts, inv, hostile, adjacent)
         if self.rev >= 30:
             acts = self.rev30_actions(obs, acts, inv, hostile, adjacent)
+        if self.rev >= 32:
+            acts = self.rev32_actions(obs, acts, inv, hostile, adjacent)
         food = [t for t in self.here if (FOOD_RE12 if self.rev >= 12 else FOOD_RE).search(t)]
         if food and len(food) < len(self.here) and "pick_up_all" in acts:
             acts["pick_up_food"] = "pick up only the food here: " + "; ".join(food)[:100]
@@ -2893,6 +2901,16 @@ class H3:
         # another level before these stairs are offered (the game climbed at 22 HP with no warning and was stoned)
         unsure = self.rev >= 31 and self.medusa_depth is None
         above_ok = above_ok and not unsure
+        if self.rev >= 32:
+            # rev 32 (opus-g105: Medusa bypassed by digging, so never "seen"; the stairs to an ordinary Dlvl 24 were
+            # refused for five legs). Medusa's level is told by its water: the arrival island is ringed by it.
+            if not castle:
+                w = int(np.isin(glyphs - nh.GLYPH_CMAP_OFF, WET).sum())
+                self.wet_seen[depth] = max(w, self.wet_seen.get(depth, 0))
+            visited = depth - 1 in self.wet_seen  # (seen under this rule: a game switched to it mid-way has no count)
+            hers = self.medusa_depth == depth - 1 or self.wet_seen.get(depth - 1, 0) >= MEDUSA_WET
+            unsure = not visited
+            above_ok = self.medusa_dead or (visited and not hers)
         if castle and "go_up_stairs" in acts and not above_ok and not cond & nh.BL_MASK_BLIND and not any(
                 REFLECTS.search(t) for _, _, t in inv):
             del acts["go_up_stairs"]
@@ -3203,6 +3221,72 @@ class H3:
         tail = ("(THE CAST FAILED: half the Pw is spent and nothing happens - try again)" if failed else
                 f"(cast: {used} Pw used" + ("" if any(t.strip() for t in msgs) else "; no visible effect") + ")")
         return " | ".join(msgs + [tail]), None
+
+    def rev32_actions(self, obs, acts, inv, hostile, adjacent):
+        """Rev 32 (from the five-game batch opus-g102..106): only what blocked play in more than one game - dropping
+        things, a towel as a blindfold, unknown wands at doors, recharged wands, a bugle's warning."""
+        bl = obs["blstats"]
+        x, y, depth, gold, glyphs = int(bl[0]), int(bl[1]), int(bl[12]), int(bl[13]), obs["glyphs"]
+        guard = next((m for m in self.mons if m["name"] == "guard" and m["status"] != "hostile"), None)
+        # gold: the vault guard wants it dropped (opus-g106 died at move 16 with no such action)
+        if gold > 0 and (guard or not adjacent):
+            acts["drop_gold"] = f"drop all your gold ({gold})" + (
+                ": THE VAULT GUARD WANTS THIS. Drop it, then follow him out one step at a time along the corridor he "
+                "digs (stay next to him; never pick up vault gold, and don't walk onto gold squares: you pick it up "
+                "by walking). He turns hostile within a few turns if you keep the gold and hits for up to 48"
+                if guard else " here (it stays on this square)")
+        if guard:
+            self.vault_guard = (depth, self.tracker.step)
+        if self.vault_guard and self.vault_guard[0] == depth and self.tracker.step - self.vault_guard[1] <= 12:
+            gone = [k for k, v in acts.items() if (k.startswith("goto_I") and "gold piece" in v) or (
+                k == "pick_up_all" and self.here and all("gold piece" in h for h in self.here))]
+            for k in gone:
+                del acts[k]
+            if gone:
+                self.why.append("picking up or walking to gold: not while the VAULT GUARD is leading you out - he "
+                                "wants it left; follow him through the gap he made in the vault wall, staying "
+                                "close (he may be just out of sight in the dark corridor)")
+        # everything else in the pack, while nothing is next to you
+        if not adjacent:
+            for l, oc, t in inv:
+                if l == "$" or oc == nh.COIN_CLASS or f"drop_{l}" in acts:
+                    continue
+                if re.search(r"being worn|weapon in hand| hand\)|in use|\(lit\)|attached to you", t):
+                    continue
+                if re.search(r"\b(gray stones?|loadstone)", t) and "uncursed" not in t:
+                    continue
+                acts[f"drop_{l}"] = f"drop {l} (see INVENTORY)"
+        elif not any(w.startswith("drop_") for w in self.why):
+            self.why.append("drop_ for other items: not with a hostile next to you")
+        for l, oc, t in inv:
+            # a towel is a blindfold too (opus-g103 had a towel and no way to put it on for nine legs)
+            if oc == nh.TOOL_CLASS and re.search(r"\b(towel|blindfold)\b", t):
+                if "(being worn)" in t:
+                    acts.setdefault(f"remove_{l}", f"take {l} - {t} off your eyes: you can see again")
+                elif not any(re.search(r"\b(towel|blindfold|lenses)\b.*being worn", t2) for _, _, t2 in inv):
+                    acts[f"put_on_{l}"] = (f"tie {l} - {t} over your eyes: you are BLIND while it is on, so Medusa's "
+                                           "gaze can't stone you (and with telepathy you sense monsters); remove_ "
+                                           "takes it off")
+            # a bugle wakes every soldier (opus-g104 roused the Castle garrison with it)
+            if f"apply_{l}" in acts and re.search(r"\bbugle\b", t):
+                acts[f"apply_{l}"] += (" - WARNING: a bugle WAKES EVERY SOLDIER on the level and brings them to you "
+                                       "(the Castle garrison); it scares nothing")
+            # an unknown wand at a door or boulder beside you shows what it is
+            if oc == nh.WAND_CLASS and unidentified(t, "wand") and "(0:0)" not in t and (l, t) not in self.empty_wands \
+                    and not adjacent:
+                for d, (dx, dy, _) in A.DIRS.items():
+                    if dx and dy or f"zap_{l}_{d}" in acts:
+                        continue
+                    nx, ny = x + dx, y + dy
+                    if not (0 <= ny < glyphs.shape[0] and 0 <= nx < glyphs.shape[1]):
+                        continue
+                    what = ("closed door" if A.cmap_at(glyphs, nx, ny) in A.CLOSED_DOORS else
+                            "boulder" if self.is_boulder(obs, nx, ny) else None)
+                    if what:
+                        acts[f"zap_{l}_{d}"] = (f"zap the unknown wand {l} at the {what} {d}: opening unlocks a door, "
+                                                "locking shuts it, striking or digging breaks it or the boulder; "
+                                                "anything else passes on in that line (uses a charge)")
+        return acts
 
     def rev30_actions(self, obs, acts, inv, hostile, adjacent):
         """Rev 30 (from opus-g101, stuck 1,200 moves at the Castle knowing knock): casting spells."""
@@ -3650,6 +3734,8 @@ class H3:
         m = re.fullmatch(r"fight_M(\d+)", action)
         if m:
             return self.fight(self.mons[int(m.group(1)) - 1]), None
+        if action == "drop_gold":
+            return self.item_command("drop", "$"), None
         m = re.fullmatch(r"approach_M(\d+)", action)
         if m:
             mon = self.mons[int(m.group(1)) - 1]
@@ -4714,6 +4800,11 @@ class H3:
             elif "--More--" in screen:
                 msgs.append(top.replace("--More--", "").strip())
                 game.press("\r")
+            elif self.rev >= 32 and top.startswith("For what do you wish"):
+                for c in FIXED_WISH:  # rev 32: a wand of WISHING (opus-g105 lost the Castle wand's only wish here)
+                    game.press(c)
+                game.press("\r")
+                msgs.append(f"(the wand is WISHING: it asked for a wish and the test answered \"{FIXED_WISH}\")")
             elif re.search(r"What do you want to \w+.* here\?", top):
                 game.press("x")
                 game.press("\r")
@@ -4730,6 +4821,8 @@ class H3:
             hint = next((h for pat, h in ENGRAVE_HINTS if re.search(pat, joined)), None)
             if self.rev >= 19 and re.search(r"bullet holes", joined):
                 hint = "MAGIC MISSILE (2d6 to everything in a line)"
+            if self.rev >= 32 and "the wand is WISHING" in joined:
+                hint = "WISHING (each zap is a wish; zap_<l>_here)"
             if self.rev >= 18 and re.search(r"self-knowledgeable", joined):
                 hint = "ENLIGHTENMENT (shows your attributes; harmless, no use in a fight)"
                 for _ in range(4):  # its attribute pages
@@ -4839,6 +4932,11 @@ class H3:
         """Bookkeeping after any action: corpses, Luck, #enhance."""
         if self.rev >= 24:
             self.after24(msg_text)
+        if self.rev >= 32:
+            if re.search(r"glows? (blue|white) for a moment", msg_text):
+                self.empty_wands.clear()  # a wand was recharged (opus-g103: wand m stayed "empty" for three legs)
+            if re.search(r"You (kill|destroy) Medusa|Medusa is (killed|destroyed)|Medusa turns to stone", msg_text):
+                self.medusa_dead = True
         game = self.game
         if game.done:
             return
@@ -5190,7 +5288,7 @@ class H3:
                       if m["name"] in ("ochre jelly", "gelatinous cube") and m["status"] != "tame"]
         return {(sx + dx, sy + dy) for sx, sy in spots for dx in (-1, 0, 1) for dy in (-1, 0, 1)}
 
-    def path(self, goals, avoid=True, traps=False, keep_off=False, ignore_hidden=False, boulders_ok=False):
+    def path(self, goals, avoid=True, traps=False, keep_off=False, ignore_hidden=False, boulders_ok=False, dry=None):
         """Shortest walk over the known map from where you stand to any square in goals, as a list of squares (empty
         if you are on a goal), or None. avoid: around non-pet monsters; traps: allow known traps. Boulders, boulders
         that would not move and locked doors are never on the way."""
@@ -5239,7 +5337,7 @@ class H3:
                 if (nx, ny) in hidden:
                     continue  # rev 5: a floating eye may stand there unseen: never step onto it
                 if not goal:
-                    if (nx, ny) in danger:
+                    if (nx, ny) in danger or (dry and (nx, ny) in dry):
                         continue
                     if avoid and ((nh.glyph_is_monster(g) and not nh.glyph_is_pet(g)) or (
                             nh.glyph_is_invisible(g) and not self.stale_mark(nx, ny))):
@@ -5272,8 +5370,23 @@ class H3:
             x, y, depth = int(bl[0]), int(bl[1]), int(bl[12])
             if (x, y) in goals:
                 return None, msgs
-            p = None
-            if self.rev >= 7:
+            p, via_trap = None, False
+            if self.rev >= 32:
+                # rev 32: sea monsters reach one square out of the water (a shark took 16 and 18 HP from walks along
+                # the moat), so the water's edge is used only when there is no other way; and a walk that can only go
+                # on over a known trap stops in front of it ("walks avoid them" was not true as a last resort)
+                wet = np.isin(obs["glyphs"] - nh.GLYPH_CMAP_OFF, WET)
+                if wet.any() and not int(bl[25]) & nh.BL_MASK_LEV:
+                    near = wet.copy()
+                    near[1:, :] |= wet[:-1, :]; near[:-1, :] |= wet[1:, :]
+                    near[:, 1:] |= near[:, :-1].copy(); near[:, :-1] |= near[:, 1:].copy()
+                    edge = {(int(xx), int(yy)) for yy, xx in zip(*near.nonzero())}
+                    p = self.path(goals, keep_off=True, dry=edge)
+                p = p or self.path(goals, keep_off=True) or self.path(goals)
+                if not p:
+                    p = self.path(goals, traps=True, keep_off=True) or self.path(goals, traps=True)
+                    via_trap = bool(p)
+            elif self.rev >= 7:
                 p = self.path(goals, keep_off=True) or self.path(goals, traps=True, keep_off=True)
             p = p or self.path(goals) or self.path(goals, traps=True)
             if not p and self.rev >= 5:
@@ -5313,6 +5426,12 @@ class H3:
                 return "(no known way there)", msgs
             nx, ny = p[0]
             gn = int(obs["glyphs"][ny, nx])
+            if via_trap and (nx, ny) not in goals and not int(bl[25]) & nh.BL_MASK_LEV and (
+                    A.cmap_at(obs["glyphs"], nx, ny) in TRAPS or (depth, nx, ny) in self.trap_mem):
+                d_ = next(d for d, (dx, dy, _) in A.DIRS.items() if (dx, dy) == (nx - x, ny - y))
+                name = self.trap_names.get((depth, nx, ny)) or _txt(obs["screen_descriptions"][ny, nx]) or "trap"
+                return (f"(stopped: the only known way on crosses a known trap, {name}, on the next square {d_}. "
+                        f"move_{d_} steps onto it if you accept that; the walk then goes on from the far side)"), msgs
             if self.stale_mark(nx, ny):
                 game.press("F")  # strike at the old mark: an empty square loses it, and the walk goes on
                 game.press(next(k for dx, dy, k in A.DIRS.values() if (dx, dy) == (nx - x, ny - y)))
