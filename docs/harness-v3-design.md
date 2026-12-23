@@ -1,6 +1,6 @@
 # Harness v3: action design
 
-Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 32, behind
+Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 33, behind
 `--harness 3` on `agent.py` and `play_cli.py`. Sections 3-9 describe the harness as built; section 12 lists the
 changes made during review, and section 13 how the build differs from the reviewed design and what is not built yet.
 
@@ -366,7 +366,7 @@ pets beyond swapping places. These can come later if games reach them.
 
 ## 13. Implementation status
 
-`harness3.py`, revision 32 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
+`harness3.py`, revision 33 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
 behind its revision, so older games replay exactly as they were played.
 
 | Revision | Change |
@@ -403,6 +403,7 @@ behind its revision, so older games replay exactly as they were played.
 | 30 | from `opus-g101` (alive at the 30-leg limit on Dlvl 25, the Castle, score 63,992; it stood before the raised drawbridge for about 1,200 moves knowing the knock spell, with no action to cast it). `cast_<spell>` actions: the known spells are read from the game's `+` menu (no game time) with the game's own fail rate; attack spells are offered at monsters in line (`cast_<spell>_at_M<n>`), knock and force bolt at an adjacent closed door or a raised drawbridge in line (`cast_knock_<direction>`), healing on yourself, the rest without a direction. A spell that fails 100% in the current armor, or that costs more Pw than you have, is listed under NOT OFFERED NOW with the reason. `wait_long` is offered while Hungry and stops when the Elbereth under you smudges. `fight_` no longer stops for a poisoning you resist. The Castle text names knock. |
 | 31 | from `opus-g101`'s last leg on revision 30 (knock lowered the drawbridge on the first cast; dead at move 2,450, score 73,002, stoned by Medusa after climbing the Castle's upstairs at 22/70 HP) | `go_up_stairs` in the Castle is withheld, with the reason, unless Medusa has been seen on another level; revision 29 offered it once the level above had been passed through, even for 3 moves. |
 | 32 | from the five-game batch `opus-g102` to `opus-g106` on revision 31 (two alive at the cap with 213,650 and 107,741; dead on Dlvl 8, 26 and 2), limited to what blocked play in more than one game | `drop_<l>` for anything in the pack when no hostile is adjacent, and `drop_gold` (with the vault guard's instructions; gold pick-ups hidden while he leads you out). `put_on_<l>` for a towel or blindfold. The Castle's upstairs are judged by the water seen on the level above (Medusa's shows 300+ water squares at first sight, other levels none), not by whether Medusa was seen; free once she is dead. A recharged wand loses its "empty" mark; an unknown wand can be zapped at an adjacent closed door or boulder. Walks keep one square off water when another way exists and stop in front of a known trap that is the only way on. The engrave test answers a wand of wishing's prompt; a bugle carries a warning. |
+| 33 | from `opus-g105` played on to move 3,833 on revision 32 (dead on the Quest's last level, score 339,481, crushed when its own wand of striking destroyed the lowered drawbridge it stood on): a lowered drawbridge is named in the view on any level, and striking or force bolt along a line through it is withheld while you stand on or beside it (warned otherwise); revision 32's own "(stopped: ... crosses a known trap ...)" text no longer marks the square stood on as a trap (fake trap markers followed the player in 10 of 18 legs) |
 
 A running game can move to a newer revision: `"harness3_rev_from": {"21": 2400}` in its state file means revision 21 from its 2,401st move on; the moves before it replay at the revision they were played with. `opus-g92` was moved this way so it could use `sit_on_throne`.
 

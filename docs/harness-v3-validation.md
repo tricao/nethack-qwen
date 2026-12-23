@@ -1032,3 +1032,31 @@ zap at a door, the walk changes.
 Not taken (noise, not blockers): stale lines about dead monsters (17 legs), exits missing from the explore list
 (17), `explore_N` overshooting (16), prompts answered one key per move (15), harmless messages stopping rests
 (17), list caps, overstated TOGETHER figures. Players sent two commands in one message in 74 of 83 legs.
+
+## opus-g105 continued (revision 32 from move 2,401)
+
+Played on for 18 legs with the Gehennom and Quest briefing. Dug from Dlvl 28 to Dlvl 48 by move 2,608, came back
+up, reached XP level 14, entered the Quest and dug past the lava to Lord Surtur's level. Dead at move 3,833, turn
+16,667, score 339,481 (series best; the next is 107,741): at 110/115 HP `zap_N_at_M1` (striking) at a floating
+eye crossed the lair's lowered drawbridge, which the character stood on, and destroyed it.
+
+Revision 33, two fixes:
+- **Drawbridge anywhere.** The view only knew the Castle's. Lowered-bridge squares are now remembered on every
+  level, a line names the nearest, and a striking zap or force bolt whose line crosses one is withheld while you
+  are on or beside it (a warning otherwise; unidentified wands get the warning). Replayed with a switch at move
+  3,800: at move 3,833 the view says "A LOWERED DRAWBRIDGE is UNDER YOU" and `zap_N_at_M1` is not offered.
+- **Fake trap markers (a revision 32 regression).** Revision 32's walk stop text "(stopped: the only known way on
+  crosses a known trap ...)" contains the word "trap", which the trap detector read as a trap going off under the
+  player. Each stop marked one more square, and walks then stopped at those: reported in 10 of the 18 legs. The
+  harness's own bracketed text is now removed before that test. Replayed with a switch at move 2,400: at moves
+  2,467 to 2,473 KNOWN TRAPS lists only the four real traps and the stops name the spiked pit, where the log has
+  "floor of a room" and "a wumpus corpse".
+
+Checks: 103 (2,400 moves), 104 (1,236), 105 (3,833) and 106 (16) replay at their own revisions with 0
+differences; four scripted revision 33 games (seeds 3301 to 3304, 400 moves) ran without a crash.
+
+Not taken (one game only, or noise): `dig_down` offered on undiggable floors, next to lava and with a welded
+weapon (8 legs); lava and water drawn alike with no label (3); no message for random teleports (5);
+`engrave_elbereth` reporting "no engraving appeared" when it had worked (4); a sack's menu answered by hand (5);
+no zap or throw at monsters in line beyond the nearest (2); demon lords' bribe prompt with no digit keys (1);
+no `pray` offered for a welded cursed weapon (3); no action to throw gems at a co-aligned unicorn (3).

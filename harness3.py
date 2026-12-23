@@ -24,7 +24,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 32  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 33  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -1482,6 +1482,18 @@ class H3:
                                  "sea monsters in the moat (stay a square off the water) and a court inside. There "
                                  "are NO downstairs: the way on is a trap door at the far east end, into Gehennom "
                                  "(fire resistance needed). The tower in a corner holds a wand of wishing")
+                if self.rev >= 33:  # opus-g105: Surtur's lowered drawbridge read as a doorway and a corridor
+                    cm_ = obs["glyphs"] - nh.GLYPH_CMAP_OFF
+                    px_, py_ = int(bl[0]), int(bl[1])
+                    br_ = {(int(xx), int(yy)) for yy, xx in zip(*np.nonzero((cm_ == 35) | (cm_ == 36)))} | {
+                        (bx, by) for d_, bx, by in getattr(self, "bridge_sq", ()) if d_ == dp}
+                    if br_:
+                        bx, by = min(br_, key=lambda b: max(abs(b[0] - px_), abs(b[1] - py_)))
+                        lines.append("A LOWERED DRAWBRIDGE is " + (
+                            "UNDER YOU" if (bx, by) == (px_, py_) else A.offset_text(bx - px_, by - py_)) +
+                            " (on the map it looks like floor or a doorway): never zap striking or cast force bolt "
+                            "along a line through it while you stand on it or next to it - the bridge is destroyed "
+                            "and whoever is on it or in its gateway is crushed to death")
                 if dp in getattr(self, "no_tele", ()) and not self.castle_here(obs):
                     lines.append("NO TELEPORTING on this level (the game said so): a scroll or wand of teleportation "
                                  "is wasted here")
@@ -2728,6 +2740,8 @@ class H3:
             acts = self.rev30_actions(obs, acts, inv, hostile, adjacent)
         if self.rev >= 32:
             acts = self.rev32_actions(obs, acts, inv, hostile, adjacent)
+        if self.rev >= 33:
+            acts = self.rev33_actions(obs, acts, inv)
         food = [t for t in self.here if (FOOD_RE12 if self.rev >= 12 else FOOD_RE).search(t)]
         if food and len(food) < len(self.here) and "pick_up_all" in acts:
             acts["pick_up_food"] = "pick up only the food here: " + "; ".join(food)[:100]
@@ -3221,6 +3235,65 @@ class H3:
         tail = ("(THE CAST FAILED: half the Pw is spent and nothing happens - try again)" if failed else
                 f"(cast: {used} Pw used" + ("" if any(t.strip() for t in msgs) else "; no visible effect") + ")")
         return " | ".join(msgs + [tail]), None
+
+    def rev33_actions(self, obs, acts, inv):
+        """Rev 33 (from opus-g105, crushed on Lord Surtur's level): a lowered drawbridge anywhere, not only the
+        Castle's - striking or force bolt through it destroys it and kills whoever stands on it or in its gate."""
+        bl = obs["blstats"]
+        x, y, depth, glyphs = int(bl[0]), int(bl[1]), int(bl[12]), obs["glyphs"]
+        cm = glyphs - nh.GLYPH_CMAP_OFF
+        mem = self.__dict__.setdefault("bridge_sq", set())
+        for yy, xx in zip(*np.nonzero((cm == 35) | (cm == 36))):
+            mem.add((depth, int(xx), int(yy)))
+        here = {(bx, by) for d, bx, by in mem if d == depth}
+        if not here:
+            return acts
+        near = lambda px, py: any(abs(px - bx) + abs(py - by) <= 1 for bx, by in here)
+        on_it = near(x, y)
+        letters = {l: t for l, _, t in inv}
+        gone = []
+        for k in list(acts):
+            m = re.fullmatch(r"(zap|cast)_([a-z_]+?|\w)(?:_at_M(\d+)|_(north|south|east|west|northeast|northwest|"
+                             r"southeast|southwest))", k)
+            if not m:
+                continue
+            if m.group(1) == "zap":
+                t = letters.get(m.group(2), "")
+                sure = "wand of striking" in t
+                if not (sure or unidentified(t, "wand")):
+                    continue
+            elif m.group(2) == "force_bolt":
+                sure = True
+            else:
+                continue
+            if m.group(3):
+                i = int(m.group(3))
+                if not 1 <= i <= len(self.mons):
+                    continue
+                dx, dy = self.mons[i - 1]["dx"], self.mons[i - 1]["dy"]
+                if not (dx == 0 or dy == 0 or abs(dx) == abs(dy)):
+                    continue
+                dx, dy = (dx > 0) - (dx < 0), (dy > 0) - (dy < 0)
+            else:
+                dx, dy, _ = A.DIRS[m.group(4)]
+            if not any(near(x + dx * n, y + dy * n) and (dx == 0 or dy == 0 or (x + dx * n, y + dy * n) in here)
+                       for n in range(1, 14)):
+                continue
+            if on_it and sure:
+                gone.append(k)
+            else:
+                acts[k] += (" - WARNING: this line crosses a LOWERED DRAWBRIDGE; striking or force bolt DESTROYS it"
+                            + (", and you are on or beside it: whoever stands on the bridge or in its gate is "
+                               "CRUSHED TO DEATH" if on_it else " (the way across is gone, and anything on it dies)")
+                            + ("" if sure else "; this wand is unidentified and may be striking"))
+        for k in gone:
+            del acts[k]
+        if gone:
+            self.why.append(", ".join(gone[:4]) + ": NOT from here - the bolt would hit the LOWERED DRAWBRIDGE you are "
+                            "standing on or beside, and a destroyed drawbridge crushes whoever is on it or in its "
+                            "gateway to death (opus-g105 died that way at 110/115 HP). Step two squares off the "
+                            "bridge first, or fight in melee")
+        return acts
 
     def rev32_actions(self, obs, acts, inv, hostile, adjacent):
         """Rev 32 (from the five-game batch opus-g102..106): only what blocked play in more than one game - dropping
@@ -4959,6 +5032,9 @@ class H3:
             if self.rev >= 25:  # "The red naga hatchling triggers a trap" 4 squares off is not a trap under you
                 joined_t = re.sub(r"\b(?:The|An?|Your) [^.!]*?\b(?:triggers|is caught|falls into|is hit by|"
                                   r"escapes|is enveloped|is burned)\b[^.!]*[.!]", " ", joined)
+            if self.rev >= 33:  # rev 32's own "(stopped: ... crosses a known trap ...)" marked the square stood on
+                joined_t = re.sub(r"\((?:stopped|passed on the way|explored|arrived|searched|out of the pit)[^()]*\)",
+                                  " ", joined_t)
             if re.search(r"\btrap\b|cloud of gas|You fall into|shoots out at you|You are caught|squeaky board|"
                          r"gush of water|A trap door|tower of flame|You step onto", joined_t) and not (
                     self.rev >= 14 and re.search(r"You find an? [a-z ]+(trap|mine|board|hole)\b", joined)) and not fell:
