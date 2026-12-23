@@ -116,17 +116,21 @@ outputs = ["runs/gpu/{session}"]
 # ---- version 2.0.0: Opus harness v3 games only (lawful human Valkyrie), datasets/sft/2.0.0 ----
 
 [jobs.timing2]
-about = "2.0.0: 30 training steps at the real settings - measures seconds per step and shows the longer examples fit in memory"
+about = "2.0.0: which settings fit the longer examples in 80 GB (longest examples first), and their speed"
 gpu_names = ["H100_SXM", "H100_PCIE", "H100_NVL", "A100_SXM4", "A100_PCIE"]
 min_vram_gb = 80
 workdir = "."
 cmd = '''
-set -euo pipefail
-out="runs/gpu/$VASTGPU_SESSION/timing2"
-"$TRAIN_PY" gpu/train.py --data datasets/sft/2.0.0 --out "$out" --micro 2 --no-grad-ckpt --max-steps 30 --eval-every 0 --no-save
-echo "timing2: PASS"
+set -uo pipefail
+b() { echo "timing2: $*"; "$TRAIN_PY" gpu/train.py --data datasets/sft/2.0.0 --out "runs/gpu/$VASTGPU_SESSION/timing2" "$@" 2>&1 \
+        | grep -E 'BENCH|OutOfMemoryError|Error:|data:' || echo "timing2: no result for: $*"; }
+b --micro 1 --no-grad-ckpt --longest-first --bench 3   # memory: the 96 longest examples
+b --micro 1 --no-grad-ckpt --bench 10                  # speed
+b --micro 2 --longest-first --bench 3                  # the fallback: gradient checkpointing
+b --micro 2 --bench 8
+echo "timing2: done"
 '''
-expected_hours = 0.4
+expected_hours = 0.5
 max_hours = 1
 stall_min = 30
 outputs = ["runs/gpu/{session}"]

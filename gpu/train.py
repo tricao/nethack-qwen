@@ -174,6 +174,7 @@ def main():
     ap.add_argument("--no-save", action="store_true", help="timing run: write metrics only")
     ap.add_argument("--bench", type=int, default=0, help="speed test: N steps, no evals or saving, one BENCH line")
     ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--longest-first", action="store_true", help="memory test: start with the longest examples")
     ap.add_argument("--seed", type=int, default=7)
     args = ap.parse_args()
     assert args.batch % args.micro == 0, "--batch must be a multiple of --micro"
@@ -270,6 +271,8 @@ def main():
     while step < total:
         epoch = step // steps_per_epoch
         batches = micro_batches(len(train), lengths, args.micro, seed=args.seed + epoch)
+        if args.longest_first:  # the worst case for memory comes in the first step
+            batches.sort(key=lambda mb: -max(lengths[j] for j in mb))
         first = (step % steps_per_epoch) * accum  # resume mid-epoch: skip the micro-batches already used
         for k in range(first, len(batches), accum):
             chunks = [[train[j] for j in b] for b in batches[k:k + accum]]
