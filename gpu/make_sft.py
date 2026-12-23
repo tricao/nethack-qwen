@@ -7,6 +7,7 @@ ordered by the SHA-256 of their name). Files are gzipped with a fixed timestamp,
 gives byte-identical output, and manifest.json lists every file's SHA-256 (vastgpu checks it).
 
     python3 gpu/make_sft.py --version 1.0.0          # -> datasets/sft/1.0.0/
+    python3 gpu/make_sft.py --version 2.0.0 --src datasets/v3   # the harness v3 Opus set -> datasets/sft/2.0.0/
 """
 import argparse
 import collections
@@ -31,9 +32,10 @@ def sha256(path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", required=True, help="package version, e.g. 1.0.0")
-    ap.add_argument("--src", default="datasets")
+    ap.add_argument("--src", default="datasets", help="where build_dataset.py wrote <model>.jsonl")
+    ap.add_argument("--dest", default="datasets", help="the package goes to <dest>/sft/<version>")
     args = ap.parse_args()
-    out = os.path.join(args.src, "sft", args.version)
+    out = os.path.join(args.dest, "sft", args.version)
     if os.path.exists(out):
         raise SystemExit(f"{out} already exists: packages are immutable, pick a new version")
 

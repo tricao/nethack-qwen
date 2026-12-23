@@ -112,3 +112,43 @@ expected_hours = 0.3
 max_hours = 1
 stall_min = 20
 outputs = ["runs/gpu/{session}"]
+
+# ---- version 2.0.0: Opus harness v3 games only (lawful human Valkyrie), datasets/sft/2.0.0 ----
+
+[jobs.timing2]
+about = "2.0.0: 30 training steps at the real settings - measures seconds per step and shows the longer examples fit in memory"
+gpu_names = ["H100_SXM", "H100_PCIE", "H100_NVL", "A100_SXM4", "A100_PCIE"]
+min_vram_gb = 80
+workdir = "."
+cmd = '''
+set -euo pipefail
+out="runs/gpu/$VASTGPU_SESSION/timing2"
+"$TRAIN_PY" gpu/train.py --data datasets/sft/2.0.0 --out "$out" --micro 2 --no-grad-ckpt --max-steps 30 --eval-every 0 --no-save
+echo "timing2: PASS"
+'''
+expected_hours = 0.4
+max_hours = 1
+stall_min = 30
+outputs = ["runs/gpu/{session}"]
+
+[jobs.train2]
+about = "2.0.0: LoRA fine-tune Qwen3-4B-Instruct-2507 on the harness v3 Opus set (1 epoch), then merge + GGUF Q4_K_M for Ollama"
+gpu_names = ["H100_SXM", "H100_PCIE", "H100_NVL", "A100_SXM4", "A100_PCIE"]
+min_vram_gb = 80
+workdir = "."
+cmd = '''
+set -euo pipefail
+"$TRAIN_PY" gpu/train.py --data datasets/sft/2.0.0 --out models/nethack-qwen/2.0.0 --micro 2 --no-grad-ckpt --epochs 1.0 --eval-every 400 --eval-examples 500
+gpu/export.sh models/nethack-qwen/2.0.0 adapter
+'''
+resume_cmd = '''
+set -euo pipefail
+"$TRAIN_PY" gpu/train.py --data datasets/sft/2.0.0 --out models/nethack-qwen/2.0.0 --micro 2 --no-grad-ckpt --epochs 1.0 --eval-every 400 --eval-examples 500 --resume
+gpu/export.sh models/nethack-qwen/2.0.0 adapter
+'''
+expected_hours = 9.0           # an estimate from 1.0.0 (11.8 s/step on an A100, examples 1.7x as long): replace with timing2's figure
+max_hours = 14
+stall_min = 60
+outputs = ["models/nethack-qwen/2.0.0", "runs/gpu/{session}"]
+packages = ["models/nethack-qwen/2.0.0"]
+verify = ["gpu/ollama_create.sh models/nethack-qwen/2.0.0 nethack-qwen:2.0.0"]
