@@ -1076,3 +1076,25 @@ Tested on replays of revision 33 games run under revision 34 (no divergence in a
 
 Not tested: fix_trouble for stoning, sliming, illness or the unicorn horn (no such moment in the revision 33 games);
 altar_check with a full pack or in a temple with a priest. The zero-difference replay of games 103 to 106 was not rerun.
+
+## Revision 35
+
+Source: the leg reports of the 12 games played on revision 34 (20 uses of the new actions; 3 deaths).
+
+Tests, all replays run with the frozen clock the game servers use (without it the moon phase follows the real date
+and every replay diverges within a few moves):
+
+- opus-g428 switched to revision 35 at move 1600: at the fatal move 1603 `dig_down` is withheld with the water reason.
+- opus-g410 under revision 35 to move 1895: no `pray` in Gehennom, the Prayer line carries the Gehennom warning,
+  `dig_down` carries the follow-you-down warning; no divergence.
+- opus-g431 under revision 35 to move 1446: all three digging actions carry the warning; no divergence.
+- opus-g428 forced to revision 35 from move 1 diverges at move 1174, where the original player zapped down near
+  water and was lucky: expected.
+
+Not tested: the empty-wand mark after a real `altar_check` (the rule was checked on text only); lava.
+
+Not fixed, from the same reports: `altar_check` handles 14 items at a time and is not offered again while an item
+lies on the altar; its summary missed scrolls that merged into a cursed stack (opus-g427); `fix_trouble` keeps
+choosing a unicorn horn that fails (opus-g443); a wand with unknown charges is offered as an escape (opus-g431);
+Elbereth is shown as protection against monsters that ignore it (opus-g410).
+

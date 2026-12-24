@@ -1,6 +1,6 @@
 # Harness v3: action design
 
-Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 34, behind
+Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 35, behind
 `--harness 3` on `agent.py` and `play_cli.py`. Sections 3-9 describe the harness as built; section 12 lists the
 changes made during review, and section 13 how the build differs from the reviewed design and what is not built yet.
 
@@ -366,7 +366,7 @@ pets beyond swapping places. These can come later if games reach them.
 
 ## 13. Implementation status
 
-`harness3.py`, revision 34 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
+`harness3.py`, revision 35 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
 behind its revision, so older games replay exactly as they were played.
 
 | Revision | Change |
@@ -445,3 +445,17 @@ Additive only: nothing an earlier action does has changed, and revision 33 games
 - `altar_check`: on an altar with nothing else on the square, no hostile within 6 and sight intact, drops every
   droppable item whose curse status is unknown (up to 14) and picks them all up again, then reports which are
   cursed or blessed.
+
+## Revision 35: digging and prayer fixes from the revision 34 legs
+
+Three deaths in the first legs on revision 34 (opus-g428, opus-g431, opus-g410) led to four changes, all guarded by
+`rev >= 35` and applied in `rev35_actions`, which runs before `rev34_actions` so `fix_trouble` never names a withheld
+prayer.
+
+- `dig_down` and `zap_<wand>_down` are withheld when water, a moat, a pool or lava lies within 3 squares east-west
+  and 1 north-south. That is the range the game itself checks when deciding whether a dug hole floods.
+- With a hostile monster adjacent, the same actions stay offered but say that the monster follows you down.
+- `pray` is withheld in Gehennom (dungeon branch 1), and the Prayer line of the dungeon memory says so.
+- A wand's "empty" mark now survives a change of its curse-status words (an altar adds "uncursed"), so
+  `altar_check` no longer brings an empty wand back as a zap.
+

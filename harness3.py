@@ -24,7 +24,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 34  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 35  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -676,6 +676,9 @@ class Watch:
             elif t and not ROUTINE.search(t):
                 return "message"
         return None
+
+
+BUC_STRIP = lambda t: re.sub(r"^(an?|the) ", "", re.sub(r"\b(uncursed|cursed|blessed) ", "", t))  # rev 35: an altar adds these words
 
 
 class H3:
@@ -1842,6 +1845,8 @@ class H3:
                          f"about turn {last + 1000}.")
         else:
             lines.append(f"  Prayer: last prayed {turn - last} turns ago - it should work again in real trouble.")
+        if self.rev >= 35 and int(bl[23]) == 1:
+            lines.append("  You are in GEHENNOM: prayer NEVER works here, whatever the line above says.")
         if turn < self.luck_bad_until:
             lines.append("  Luck may be bad (you did something unlucky): prayer is unreliable.")
         elif self.rev >= 11:
@@ -2646,7 +2651,9 @@ class H3:
                 for k in drop(rf"^(fight|approach)_M{i}$|_at_M{i}$"):
                     del acts[k]
         for l, oc, t in inv:  # wands that said "Nothing happens"
-            if oc == nh.WAND_CLASS and ((l, t) if self.rev >= 19 else t) in self.empty_wands:
+            if oc == nh.WAND_CLASS and (((l, t) if self.rev >= 19 else t) in self.empty_wands or (
+                    self.rev >= 35 and any(isinstance(e, tuple) and e[0] == l and BUC_STRIP(e[1]) == BUC_STRIP(t)
+                                           for e in self.empty_wands))):
                 for k in drop(rf"^zap_{re.escape(l)}_"):
                     del acts[k]
                 acts[f"drop_{l}"] = f"drop {l} - {t} (it is empty: \"Nothing happens\")"
@@ -2751,6 +2758,8 @@ class H3:
             acts = self.rev32_actions(obs, acts, inv, hostile, adjacent)
         if self.rev >= 33:
             acts = self.rev33_actions(obs, acts, inv)
+        if self.rev >= 35:
+            acts = self.rev35_actions(obs, acts, inv, hostile)
         if self.rev >= 34:
             acts = self.rev34_actions(obs, acts, inv, hostile)
         food = [t for t in self.here if (FOOD_RE12 if self.rev >= 12 else FOOD_RE).search(t)]
@@ -3277,6 +3286,34 @@ class H3:
             a = first(horn + (["cast_cure_blindness"] if cond & nh.BL_MASK_BLIND else []))
             return ("being " + " and ".join(bad), a) if a else None
         return None
+
+    def rev35_actions(self, obs, acts, inv, hostile):
+        """Rev 35 (from the revision 34 legs): opus-g428 drowned at full HP digging down beside Medusa's water,
+        opus-g431 dug a hole with an Olog-hai adjacent and it followed, opus-g410 was offered pray in Gehennom.
+        It runs before rev34_actions, so fix_trouble never names a prayer that was withheld here."""
+        bl = obs["blstats"]
+        x, y = int(bl[0]), int(bl[1])
+        sd = obs["screen_descriptions"]
+        H, W = obs["glyphs"].shape
+        wet = next((m.group(1) for dx in range(-3, 4) for dy in (-1, 0, 1)  # the game's own range for flooding
+                    if (dx or dy) and 0 <= x + dx < W and 0 <= y + dy < H
+                    for m in [re.search(r"\b(water|moat|pool|lava)\b", _txt(sd[y + dy, x + dx]))] if m), None)
+        digs = [k for k in acts if k == "dig_down" or re.fullmatch(r"zap_\w_down", k)]
+        if wet and digs:
+            for k in digs:
+                del acts[k]
+            self.why.append(f"dig_down / zap down: there is {wet} close to this square (within 3 east-west, 1 "
+                            "north-south) - a hole dug here can fill with it and you fall in (drowning or burning); "
+                            "dig further away from it")
+        elif digs and any(m["dist"] <= 1 for _, m in hostile):
+            for k in digs:
+                acts[k] += (" - A HOSTILE MONSTER IS NEXT TO YOU: it FOLLOWS you down the hole and attacks as you "
+                            "land, so this is NOT an escape from it")
+        if int(bl[23]) == 1 and "pray" in acts:
+            del acts["pray"]
+            self.why.append("pray: you are in Gehennom, where prayer NEVER works (it only angers your god) - use "
+                            "potions, spells, Elbereth or leave the fight")
+        return acts
 
     def rev34_actions(self, obs, acts, inv, hostile):
         """Rev 34 (after comparing with CodeHack's skill library): three bundled actions a small model can pick by
