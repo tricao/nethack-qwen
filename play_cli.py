@@ -240,7 +240,7 @@ def start_server(name):
     subprocess.Popen([sys.executable, os.path.abspath(__file__), "serve", name], cwd=HERE, env=env,
                      stdout=open(os.path.join(RUNS, f"{name}.server.log"), "a"), stderr=subprocess.STDOUT,
                      start_new_session=True)
-    for _ in range(1200):  # replaying a long game can take a while
+    for _ in range(4800):  # replaying a long game can take a while (20 minutes when several start at once)
         if os.path.exists(sock_path):
             return
         time.sleep(0.25)
