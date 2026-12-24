@@ -47,7 +47,16 @@ import sys
 sys.path.insert(0, "gpu")
 from huggingface_hub import snapshot_download
 from train import BASE, BASE_REVISION
-print("  ", snapshot_download(BASE, revision=BASE_REVISION))
+import time
+for attempt in range(1, 6):  # the hub drops connections now and then; finished files are kept between tries
+    try:
+        print("  ", snapshot_download(BASE, revision=BASE_REVISION))
+        break
+    except Exception as e:
+        if attempt == 5:
+            raise
+        print(f"  download attempt {attempt} failed ({e!r}); retrying in {30 * attempt}s", flush=True)
+        time.sleep(30 * attempt)
 EOF
 
 echo "setup: checks"
