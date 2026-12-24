@@ -24,7 +24,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 33  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 34  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -1741,7 +1741,10 @@ class H3:
         if here <= 2:
             return ""
         dist, _ = self.bfs(glyphs, (x, y))
+        if self.rev >= 34:  # rev 34: only squares you can walk to without passing a monster
+            dist = self.bfs_clear(glyphs, (x, y))
         best = None
+        self._choke = None  # rev 34: the square named below, for goto_choke_point
         for (sx, sy), d in dist.items():
             if not 0 < d <= 5:
                 continue
@@ -1761,6 +1764,12 @@ class H3:
             return (f"CROWDED: {len(threats)} hostile monsters are {'within 2 squares of' if self.rev >= 19 else 'on'} you and {here} squares around you are open to "
                     "them; no doorway or corridor within 5 steps would narrow that")
         n, d, sx, sy, kind = best
+        self._choke = best
+        if self.rev >= 34:
+            return (f"CROWDED: {len(threats)} hostile monsters are within 2 squares of you and {here} squares around "
+                    f"you are open to them. The {kind} {A.offset_text(sx - x, sy - y)} ({d} step(s)) can be reached "
+                    f"from only {n} side(s): fighting from there means fewer attacks per turn (goto_choke_point walks "
+                    "there; the monsters get free hits on the way)")
         return (f"CROWDED: {len(threats)} hostile monsters are {'within 2 squares of' if self.rev >= 19 else 'on'} you and {here} squares around you are open to them. "
                 f"The {kind} {A.offset_text(sx - x, sy - y)} ({d} step(s)) can be reached from only {n} side(s): "
                 "fighting from there means fewer attacks per turn (walk with move_; the monsters get free hits on "
@@ -2742,6 +2751,8 @@ class H3:
             acts = self.rev32_actions(obs, acts, inv, hostile, adjacent)
         if self.rev >= 33:
             acts = self.rev33_actions(obs, acts, inv)
+        if self.rev >= 34:
+            acts = self.rev34_actions(obs, acts, inv, hostile)
         food = [t for t in self.here if (FOOD_RE12 if self.rev >= 12 else FOOD_RE).search(t)]
         if food and len(food) < len(self.here) and "pick_up_all" in acts:
             acts["pick_up_food"] = "pick up only the food here: " + "; ".join(food)[:100]
@@ -3235,6 +3246,164 @@ class H3:
         tail = ("(THE CAST FAILED: half the Pw is spent and nothing happens - try again)" if failed else
                 f"(cast: {used} Pw used" + ("" if any(t.strip() for t in msgs) else "; no visible effect") + ")")
         return " | ".join(msgs + [tail]), None
+
+    def fix_choice(self, obs, acts, inv):
+        """Rev 34: (trouble, action) - the best remedy among the actions offered now for the worst trouble you have,
+        or None. It only ever names an action that is already offered, so every other rule still applies."""
+        bl = obs["blstats"]
+        hp, maxhp, cond, xl = int(bl[10]), int(bl[11]), int(bl[25]), int(bl[18])
+        ok = lambda t: not (" cursed" in t and "uncursed" not in t)
+        first = lambda names: next((n for n in names if n in acts), None)
+        horn = [f"apply_{l}" for l, _, t in inv if "unicorn horn" in t and ok(t)]
+        pots = {k: [f"quaff_{l}" for l, oc, t in inv if oc == nh.POTION_CLASS and ok(t)
+                    and re.search(rf"potions? of {k}\b", t)] for k in ("full healing", "extra healing", "healing")}
+        pray = ["pray"] if "pray" in acts and not re.search(r"PROBABLY FAIL|A GAMBLE", acts["pray"]) else []
+        if cond & nh.BL_MASK_STONE:
+            eat = [f"eat_{l}" for l, _, t in inv if re.search(r"\b(lizard|acid blob) corpses?\b", t)]
+            return ("turning to stone", first(eat + pray)) if first(eat + pray) else None
+        if cond & nh.BL_MASK_SLIME:
+            return ("turning into green slime", pray[0]) if pray else None
+        if cond & (nh.BL_MASK_FOODPOIS | nh.BL_MASK_TERMILL):
+            a = first(horn + pray + pots["full healing"] + pots["extra healing"])
+            return ("deadly illness", a) if a else None
+        if hp * 3 < maxhp:
+            spells = [k for k in ("cast_extra_healing", "cast_healing") if k in acts]
+            low = low_hp(hp, maxhp, xl, self.rev)
+            a = first(pots["full healing"] + pots["extra healing"] + pots["healing"] + spells + (pray if low else []))
+            return (f"low HP ({hp}/{maxhp})", a) if a else None
+        bad = [n for bit, n in ((nh.BL_MASK_STUN, "stunned"), (nh.BL_MASK_CONF, "confused"),
+                                (nh.BL_MASK_BLIND, "blind"), (nh.BL_MASK_HALLU, "hallucinating")) if cond & bit]
+        if bad:
+            a = first(horn + (["cast_cure_blindness"] if cond & nh.BL_MASK_BLIND else []))
+            return ("being " + " and ".join(bad), a) if a else None
+        return None
+
+    def rev34_actions(self, obs, acts, inv, hostile):
+        """Rev 34 (after comparing with CodeHack's skill library): three bundled actions a small model can pick by
+        one name - goto_choke_point (walk to the square CROWDED names), fix_trouble (the best remedy offered now for
+        the worst trouble) and altar_check (drop everything of unknown curse status on the altar, pick it up)."""
+        bl = obs["blstats"]
+        x, y, depth, cond = int(bl[0]), int(bl[1]), int(bl[12]), int(bl[25])
+        self._choke = None
+        self.crowd_text(obs)
+        self.choke_goal = None
+        if self._choke and not cond & (nh.BL_MASK_STUN | nh.BL_MASK_CONF):
+            n, d, sx, sy, kind = self._choke
+            self.choke_goal = (sx, sy)
+            acts["goto_choke_point"] = (
+                f"walk to the {kind} {A.offset_text(sx - x, sy - y)} ({d} step(s)) that only {n} side(s) can attack, "
+                "and stop there to fight the crowd one or two at a time; the monsters get free hits on the way, and "
+                "it stops early if your HP falls below a third")
+        self.fix_target = None
+        pick = self.fix_choice(obs, acts, inv)
+        if pick:
+            self.fix_target = pick[1]
+            acts["fix_trouble"] = (f"use the best remedy you have for {pick[0]}: it does {pick[1]} ("
+                                   + acts[pick[1]][:110] + ")")
+        self.altar_letters = []
+        under = self.tracker.under_me.get((depth, x, y))
+        if under == 27 and not cond & (nh.BL_MASK_BLIND | nh.BL_MASK_HALLU) and not self.here \
+                and not any(m["dist"] <= 6 for _, m in hostile):
+            cand = [(l, t) for l, oc, t in inv if f"drop_{l}" in acts and oc != nh.COIN_CLASS
+                    and not re.search(r"\b(uncursed|blessed|cursed)\b", t) and not re.search(r"(^| )[+-]\d+ ", t)
+                    and not re.search(r"\(\d+:-?\d+\)|loadstone|gray stone", t)][:14]
+            if len(cand) >= 2:
+                self.altar_letters = [l for l, _ in cand]
+                acts["altar_check"] = (f"drop the {len(cand)} items whose curse status you don't know on this altar "
+                                       "and pick them all up again: a black flash marks a cursed item, an amber one "
+                                       "a blessed item (" + ", ".join(l for l, _ in cand) + f"; takes about "
+                                       f"{len(cand) + 1} turns)")
+        return acts
+
+    def bfs_clear(self, glyphs, start):
+        """Rev 34: walking distances from start that never pass through a monster's square."""
+        dist, _ = self.bfs(glyphs, start)
+        from collections import deque
+        out, q = {start: 0}, deque([start])
+        while q:
+            cx, cy = q.popleft()
+            for dx, dy, _k in A.DIRS.values():
+                p = (cx + dx, cy + dy)
+                if p in out or p not in dist:
+                    continue
+                g = int(glyphs[p[1], p[0]])
+                if nh.glyph_is_monster(g) or nh.glyph_is_invisible(g) or self.is_boulder(self.game.obs, *p):
+                    continue
+                if dx and dy and (A.cmap_at(glyphs, *p) in A.OPEN_DOORS | A.CLOSED_DOORS | {A.DOORWAY}
+                                  or A.cmap_at(glyphs, cx, cy) in A.OPEN_DOORS | {A.DOORWAY}
+                                  or self.tracker.under_me.get((int(self.game.obs["blstats"][12]), cx, cy))
+                                  in A.OPEN_DOORS | {A.DOORWAY}):
+                    continue
+                out[p] = out[(cx, cy)] + 1
+                q.append(p)
+        return out
+
+    def goto_choke_point(self):
+        """Rev 34: walk to the square CROWDED named, through hits, stopping when HP falls below a third."""
+        game = self.game
+        goal = self.choke_goal
+        msgs, steps = [], 0
+        depth0 = int(game.obs["blstats"][12])
+        for _ in range(8):
+            obs = game.obs
+            bl = obs["blstats"]
+            x, y = int(bl[0]), int(bl[1])
+            if (x, y) == goal:
+                return f"(at the choke point after {steps} step(s)) " + " | ".join(msgs[-4:])
+            cond0 = int(bl[25])
+            glyphs = obs["glyphs"]
+            mine = self.bfs_clear(glyphs, (x, y))
+            best = None
+            if goal in mine:  # walk back from the goal to the first step
+                for dx, dy, k in A.DIRS.values():
+                    p = (x + dx, y + dy)
+                    if mine.get(p) != 1:
+                        continue
+                    d = self.bfs_clear(glyphs, p).get(goal)
+                    if d is not None and d == mine[goal] - 1 and best is None:
+                        best = (d, k)
+            if best is None:
+                return (f"(stopped after {steps} step(s): a monster is in the way of the choke point) "
+                        + " | ".join(msgs[-4:]))
+            game.press(best[1])
+            steps += 1
+            ok, m = self.settle()
+            msgs += m
+            nb = game.obs["blstats"]
+            if not ok or int(nb[12]) != depth0:
+                return " | ".join(msgs[-5:]) or "(stopped)"
+            if (int(nb[0]), int(nb[1])) == (x, y):
+                return f"(stopped after {steps - 1} step(s): could not move) " + " | ".join(msgs[-4:])
+            if int(nb[25]) & ~cond0 & STATUS_BITS:
+                return f"(stopped after {steps} step(s): new status effect) " + " | ".join(msgs[-4:])
+            if int(nb[10]) * 3 < int(nb[11]):
+                return (f"(stopped after {steps} step(s): HP {int(nb[10])}/{int(nb[11])} is below a third) "
+                        + " | ".join(msgs[-4:]))
+        return f"(walked {steps} step(s); not there yet) " + " | ".join(msgs[-4:])
+
+    def altar_check(self):
+        """Rev 34: drop each item of unknown curse status on the altar, then pick everything up again."""
+        game = self.game
+        msgs, done = [], 0
+        for l in self.altar_letters:
+            if game.done:
+                break
+            if any(m["status"] in ("hostile", "unknown") and m["dist"] <= 3 for m in self.scan_monsters(game.obs)):
+                msgs.append("(stopped dropping: a monster came near)")
+                break
+            msgs.append(self.item_command("drop", l))
+            done += 1
+        if done and not game.done:
+            picked, _ = self.do("pick_up_all")
+            msgs.append(picked)
+        inv = {l: t for l, _, t in self.inventory_items(game.obs)}
+        cursed = [f"{l} {inv[l]}" for l in self.altar_letters[:done] if l in inv and re.search(r"\bcursed\b", inv[l])]
+        blessed = [f"{l} {inv[l]}" for l in self.altar_letters[:done] if l in inv and "blessed" in inv[l]]
+        lost = [l for l in self.altar_letters[:done] if l not in inv]
+        return (f"(altar check: {done} item(s) dropped and picked up) CURSED: " + ("; ".join(cursed) or "none")
+                + ". BLESSED: " + ("; ".join(blessed) or "none") + ". The rest are uncursed."
+                + (f" No longer under its old letter: {', '.join(lost)} (merged into a stack or relettered; see "
+                   "INVENTORY)" if lost else "") + " " + " | ".join(t for t in msgs if "flash" in t)[:300])
 
     def rev33_actions(self, obs, acts, inv):
         """Rev 33 (from opus-g105, crushed on Lord Surtur's level): a lowered drawbridge anywhere, not only the
@@ -3809,6 +3978,18 @@ class H3:
             return self.fight(self.mons[int(m.group(1)) - 1]), None
         if action == "drop_gold":
             return self.item_command("drop", "$"), None
+        if self.rev >= 34 and action == "goto_choke_point":
+            return self.goto_choke_point(), None
+        if self.rev >= 34 and action == "altar_check":
+            return self.altar_check(), None
+        if self.rev >= 34 and action == "fix_trouble":
+            t = getattr(self, "fix_target", None)
+            if not t:
+                return "(nothing to fix now)", None
+            if t == "pray":  # agent.py notes the prayer turn only for the action named pray
+                tracker.last_pray_turn = int(bl[20])
+            msg, reached = self.do(t)
+            return f"(fix_trouble: {t}) {msg}", reached
         m = re.fullmatch(r"approach_M(\d+)", action)
         if m:
             mon = self.mons[int(m.group(1)) - 1]

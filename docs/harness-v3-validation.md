@@ -1060,3 +1060,19 @@ weapon (8 legs); lava and water drawn alike with no label (3); no message for ra
 `engrave_elbereth` reporting "no engraving appeared" when it had worked (4); a sack's menu answered by hand (5);
 no zap or throw at monsters in line beyond the nearest (2); demon lords' bribe prompt with no digit keys (1);
 no `pray` offered for a welded cursed weapon (3); no action to throw gems at a co-aligned unicorn (3).
+
+## Revision 34 (three bundled actions; written 2026-12-24)
+
+Source: a comparison with CodeHack's public skill list (arXiv 2609.31076), which has choke-point fighting, bundled
+emergency remedies and altar identification where this harness had only warnings or single-item actions.
+
+Tested on replays of revision 33 games run under revision 34 (no divergence in any replay):
+- `goto_choke_point`: opus-g401 at move 21 reached the square in 5 steps through a grid bug's hits; at move 146 in 1
+  step. At moves 250 and 254 the only narrow square lay behind a monster and the action was correctly not offered.
+- `fix_trouble`: opus-g432 at move 519 (HP 11/69, ten hostiles near) chose and drank the healing potion.
+- `altar_check`: opus-g406 at move 117 (12 items, two cursed potions found) and opus-g409 at move 111 (8 items, a
+  cursed amulet found); everything came back to the pack.
+- Four scripted 400-move games on revision 34: no crash.
+
+Not tested: fix_trouble for stoning, sliming, illness or the unicorn horn (no such moment in the revision 33 games);
+altar_check with a full pack or in a temple with a priest. The zero-difference replay of games 103 to 106 was not rerun.

@@ -1,6 +1,6 @@
 # Harness v3: action design
 
-Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 33, behind
+Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 34, behind
 `--harness 3` on `agent.py` and `play_cli.py`. Sections 3-9 describe the harness as built; section 12 lists the
 changes made during review, and section 13 how the build differs from the reviewed design and what is not built yet.
 
@@ -366,7 +366,7 @@ pets beyond swapping places. These can come later if games reach them.
 
 ## 13. Implementation status
 
-`harness3.py`, revision 33 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
+`harness3.py`, revision 34 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
 behind its revision, so older games replay exactly as they were played.
 
 | Revision | Change |
@@ -430,3 +430,18 @@ A running game can move to a newer revision: `"harness3_rev_from": {"21": 2400}`
 `engrave_test_<x>`, `zap_digging_down` / `apply_pickaxe_down`, `unlock_door`, `cast_<spell>`, `pick_up_<x>` (one
 item from a pile), converting v1/v2 games to v3 actions (section 8), and a MULTI-ATTACK list beyond common
 monsters.
+
+### Revision 34: three bundled actions (after comparing with CodeHack's skill library)
+
+Additive only: nothing an earlier action does has changed, and revision 33 games replay under 34 without differences.
+
+- `goto_choke_point`: offered when CROWDED names a doorway, open door or corridor square within 5 steps that fewer
+  sides can attack. From revision 34 that square must be reachable without passing a monster. The walk goes on
+  through hits and stops on arrival, a new status effect, a blocked way, or HP below a third.
+- `fix_trouble`: names the best remedy among the actions already offered for the worst trouble (stoning, sliming,
+  deadly illness, HP below a third, then stun/confusion/blindness/hallucination) and carries that action out, so every
+  existing rule on the underlying action still applies. Prayer is used only when the pray action carries no
+  "PROBABLY FAIL" or "A GAMBLE" warning, and for low HP only below the prayer line.
+- `altar_check`: on an altar with nothing else on the square, no hostile within 6 and sight intact, drops every
+  droppable item whose curse status is unknown (up to 14) and picks them all up again, then reports which are
+  cursed or blessed.
