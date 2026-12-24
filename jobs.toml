@@ -156,3 +156,26 @@ stall_min = 60
 outputs = ["models/nethack-qwen/2.0.0", "runs/gpu/{session}"]
 packages = ["models/nethack-qwen/2.0.0"]
 verify = ["gpu/ollama_create.sh models/nethack-qwen/2.0.0 nethack-qwen:2.0.0"]
+
+# ---- version 2.0.1: same data as 2.0.0, loss weighted towards the action
+[jobs.train2w]
+about = "2.0.1: as 2.0.0 (same data) with the action tokens weighted x5 in the loss and an own-reason action accuracy at each eval. LoRA fine-tune Qwen3-4B-Instruct-2507 on the harness v3 Opus set (1 epoch), then merge + GGUF Q4_K_M for Ollama"
+gpu_names = ["H100_SXM", "H100_PCIE", "H100_NVL", "A100_SXM4", "A100_PCIE"]
+min_vram_gb = 80
+workdir = "."
+cmd = '''
+set -euo pipefail
+"$TRAIN_PY" gpu/train.py --data datasets/sft/2.0.0 --out models/nethack-qwen/2.0.1 --micro 1 --no-grad-ckpt --epochs 1.0 --eval-every 400 --eval-examples 500 --action-weight 5 --free-examples 200
+gpu/export.sh models/nethack-qwen/2.0.1 adapter
+'''
+resume_cmd = '''
+set -euo pipefail
+"$TRAIN_PY" gpu/train.py --data datasets/sft/2.0.0 --out models/nethack-qwen/2.0.1 --micro 1 --no-grad-ckpt --epochs 1.0 --eval-every 400 --eval-examples 500 --action-weight 5 --free-examples 200 --resume
+gpu/export.sh models/nethack-qwen/2.0.1 adapter
+'''
+expected_hours = 11.5          # A100, measured by timing2: 23.0 s/step x 1452 steps (1 epoch, --micro 1; --micro 2 runs out of 80 GB) + evals (own-reason generation adds a few minutes each) + export
+max_hours = 14
+stall_min = 60
+outputs = ["models/nethack-qwen/2.0.1", "runs/gpu/{session}"]
+packages = ["models/nethack-qwen/2.0.1"]
+verify = ["gpu/ollama_create.sh models/nethack-qwen/2.0.1 nethack-qwen:2.0.1"]

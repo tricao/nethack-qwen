@@ -23,6 +23,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import time
 
@@ -74,7 +75,7 @@ def encode(tok, examples, check_template=True):
         span = [i for i, (s, t) in enumerate(offs) if s < end and t > start]
         out.append({"ids": p + a + [im_end], "n_prompt": len(p),
                     "action_span": (span[0], span[-1] + 1) if span and key >= 0 else None,
-                    "game": e["meta"]["game"]})
+                    "game": e["meta"]["game"], "action": action})
     return out
 
 
@@ -142,6 +143,41 @@ def evaluate(model, data, micro, pad_id, device):
     return {"val_loss": loss_sum / max(1, n_tok), "val_action_acc": act_ok / max(1, act_n), "val_examples": len(data)}
 
 
+def token_weights(items, action_weight, device):
+    """One weight per answer token, in the order answer_logits lays them out: action_weight on the action value's tokens, else 1."""
+    w = []
+    for it in items:
+        row = [1.0] * (len(it["ids"]) - it["n_prompt"])
+        if it["action_span"]:
+            a, b = it["action_span"]
+            row[a:b] = [action_weight] * (b - a)
+        w += row
+    return torch.tensor(w, device=device)
+
+
+@torch.no_grad()
+def free_action_acc(model, tok, data, pad_id, device, max_new=128):
+    """Share of examples where the model, writing its whole answer itself (greedy, as in play: reason first),
+    names the same action as the Claude player. evaluate()'s figure has the player's own reason in front."""
+    model.eval()
+    im_end = tok.convert_tokens_to_ids("<|im_end|>")
+    ok = bad_json = 0
+    for it in data:
+        ids = torch.tensor([it["ids"][:it["n_prompt"]]], device=device)
+        out = model.generate(input_ids=ids, attention_mask=torch.ones_like(ids), max_new_tokens=max_new, do_sample=False,
+                             use_cache=True, eos_token_id=im_end, pad_token_id=pad_id)
+        text = tok.decode(out[0, ids.shape[1]:], skip_special_tokens=True)
+        try:
+            act = json.loads(text).get("action")
+        except Exception:
+            m = re.search(r'"action"\s*:\s*"([^"]*)"', text)
+            act = m.group(1) if m else None
+            bad_json += 1
+        ok += act == it["action"]
+    model.train()
+    return {"free_action_acc": ok / max(1, len(data)), "free_bad_json": bad_json, "free_examples": len(data)}
+
+
 def lr_at(step, total, warmup, peak):
     if step < warmup:
         return peak * (step + 1) / warmup
@@ -175,6 +211,11 @@ def main():
     ap.add_argument("--bench", type=int, default=0, help="speed test: N steps, no evals or saving, one BENCH line")
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--longest-first", action="store_true", help="memory test: start with the longest examples")
+    ap.add_argument("--action-weight", type=float, default=1.0,
+                    help="loss weight of the action value's tokens (other answer tokens 1); the step loss is the weighted mean")
+    ap.add_argument("--free-examples", type=int, default=0,
+                    help="at each eval also let the model write its whole answer for this many validation examples "
+                         "and report how often its action matches (0 = off)")
     ap.add_argument("--seed", type=int, default=7)
     args = ap.parse_args()
     assert args.batch % args.micro == 0, "--batch must be a multiple of --micro"
@@ -251,12 +292,24 @@ def main():
         shutil.rmtree(ckpt, ignore_errors=True)
         os.replace(tmp, ckpt)
 
+    free_off = []
+
     def run_eval(data, final=False):
         nonlocal best
         t = time.time()
         r = evaluate(model, data, args.micro, pad_id, device)
+        free = ""
+        if args.free_examples and not free_off:
+            try:
+                fr = free_action_acc(model, tok, val_sub[:args.free_examples * (3 if final else 1)], pad_id, device)
+                r.update(fr)
+                free = f", free action acc {fr['free_action_acc']:.3f} ({fr['free_examples']} examples, {fr['free_bad_json']} bad JSON)"
+            except Exception as e:  # a measurement only: never stop the training for it
+                free_off.append(repr(e))
+                log(f"free-running eval failed and is now off: {e!r}")
+                model.train()
         r.update(step=step, final=final, eval_seconds=round(time.time() - t, 1))
-        log(f"eval step {step}: val loss {r['val_loss']:.4f}, action acc {r['val_action_acc']:.3f} "
+        log(f"eval step {step}: val loss {r['val_loss']:.4f}, action acc {r['val_action_acc']:.3f}{free} "
             f"({r['val_examples']} examples, {r['eval_seconds']}s)")
         record(r)
         if not args.no_save and r["val_loss"] < best and not final:
@@ -277,11 +330,18 @@ def main():
         for k in range(first, len(batches), accum):
             chunks = [[train[j] for j in b] for b in batches[k:k + accum]]
             n_ans = sum(len(it["ids"]) - it["n_prompt"] for c in chunks for it in c)
-            step_loss = 0.0
+            weighted = args.action_weight != 1.0
+            w_sum = sum(float(token_weights(c, args.action_weight, "cpu").sum()) for c in chunks) if weighted else n_ans
+            step_loss = plain_loss = 0.0
             for chunk in chunks:
                 ids, mask, target = collate(chunk, pad_id, device)
                 logits, labels = answer_logits(model, ids, mask, target)
-                loss = F.cross_entropy(logits, labels, reduction="sum") / n_ans  # mean over every answer token of the step
+                if weighted:  # weighted mean over every answer token of the step
+                    ce = F.cross_entropy(logits, labels, reduction="none")
+                    loss = (ce * token_weights(chunk, args.action_weight, device)).sum() / w_sum
+                    plain_loss += ce.detach().sum().item() / n_ans
+                else:
+                    loss = F.cross_entropy(logits, labels, reduction="sum") / n_ans  # mean over every answer token of the step
                 loss.backward()
                 step_loss += loss.item()
                 tokens_seen += int(mask.sum())
@@ -299,10 +359,11 @@ def main():
                 el = time.time() - t_start
                 sps = el / (step - done)
                 peak = torch.cuda.max_memory_allocated() / 2**30 if device == "cuda" else 0
-                log(f"step {step}/{total} loss {step_loss:.4f} lr {lr:.2e} gnorm {float(gnorm):.2f} | {sps:.2f}s/step "
+                plain = f" (unweighted {plain_loss:.4f})" if weighted else ""
+                log(f"step {step}/{total} loss {step_loss:.4f}{plain} lr {lr:.2e} gnorm {float(gnorm):.2f} | {sps:.2f}s/step "
                     f"{tokens_seen / el:,.0f} tok/s | epoch {step / steps_per_epoch:.2f} | "
                     f"ETA {(total - step) * sps / 3600:.2f}h | peak {peak:.1f}GiB")
-                record({"step": step, "loss": step_loss, "lr": lr, "grad_norm": float(gnorm), "s_per_step": round(sps, 3),
+                record({"step": step, "loss": step_loss, **({"loss_unweighted": plain_loss} if weighted else {}), "lr": lr, "grad_norm": float(gnorm), "s_per_step": round(sps, 3),
                         "tok_per_s": round(tokens_seen / el), "peak_gib": round(peak, 2),
                         "epoch_hours_est": round(steps_per_epoch * sps / 3600, 2)})
             if args.eval_every and step % args.eval_every == 0 and step < total:
