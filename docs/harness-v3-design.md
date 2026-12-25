@@ -1,6 +1,6 @@
 # Harness v3: action design
 
-Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 36, behind
+Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 37, behind
 `--harness 3` on `agent.py` and `play_cli.py`. Sections 3-9 describe the harness as built; section 12 lists the
 changes made during review, and section 13 how the build differs from the reviewed design and what is not built yet.
 
@@ -366,7 +366,7 @@ pets beyond swapping places. These can come later if games reach them.
 
 ## 13. Implementation status
 
-`harness3.py`, revision 36 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
+`harness3.py`, revision 37 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
 behind its revision, so older games replay exactly as they were played.
 
 | Revision | Change |
@@ -473,3 +473,13 @@ Four changes, all guarded by `self.rev >= 36`:
 
 Not changed: a failed prayer answered "You feel that <god> is displeased" really does anger the god in NetHack 3.6
 (anger +1, Luck -3), so the harness's ANGRY line is right.
+
+## Revision 37: stairs and fix_trouble fixes from the revision 36 legs
+
+- **Arrival off the stairs.** Coming down stairs recorded the square you stood on as the level's upstairs. If
+  something teleported you as you arrived (a quantum mechanic's hit), that square was wrong: `go_up_stairs` was
+  offered there and `engrave_elbereth` refused. Now nothing is recorded when the arrival messages show a teleport,
+  and upstairs already known on the level stay the main ones (`Session._arrive_up` in `agent.py`).
+- **`fix_trouble` and a worn blindfold.** Revision 36 made it take the blindfold off; that is dangerous on Medusa's
+  level. A worn blindfold or towel is now not a trouble at all.
+- **`fix_trouble` and hunger.** Weak from hunger with a prayer that should work: it prays.

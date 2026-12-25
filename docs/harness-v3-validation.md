@@ -1115,3 +1115,22 @@ Not tested: Olog-hai corpses, the 250-turn cut-off, scripted crash games.
 Not fixed (single reports or by design): prayer failing long after the last one (Luck is not visible), the
 14-item limit of `altar_check`, an oil lamp without oil still offered, unseen attackers missing from the damage
 estimate, the 12-entry monster list.
+
+## Revision 37
+
+From the revision 36 legs: eight older games (opus-g438 and opus-g441 died on the Castle level) and the new
+opus-g107 and opus-g108 (opus-g108 died on Dlvl 11 after a teleport on arrival).
+
+Tests (frozen clock):
+
+- opus-g108 at revision 37, moves 647-649: the tracker keeps the real upstairs (10, 7) after the teleport;
+  `engrave_elbereth` is offered and `go_up_stairs` is not. The replay diverges at move 649, where the original
+  player chose the `go_up_stairs` that could not work (expected).
+- opus-g414 switched at move 2400, view 2498: `fix_trouble` names `pray` for Weak hunger, not the blindfold; no
+  divergence up to move 2500.
+
+Not tested: the non-prompt arrival path, arriving on a second upstairs of a known level.
+
+Not fixed: the monster list's 12-entry cap in crowded levels (three reports), walks planned through diagonal gaps
+the pack is too heavy for (three reports), `goto_upstairs` offered when an immovable boulder blocks it, a wand
+lying on stairs listed as a trap, the late Castle banner.

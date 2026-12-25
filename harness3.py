@@ -24,7 +24,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 36  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 37  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -3298,11 +3298,21 @@ class H3:
             low = low_hp(hp, maxhp, xl, self.rev)
             a = first(pots["full healing"] + pots["extra healing"] + pots["healing"] + spells + (pray if low else []))
             return (f"low HP ({hp}/{maxhp})", a) if a else None
+        if self.rev >= 37 and int(bl[21]) >= WEAK and pray:
+            return ("being weak from hunger", pray[0])  # rev 37: prayer fixes it (opus-g414 starved beside it)
         bad = [n for bit, n in ((nh.BL_MASK_STUN, "stunned"), (nh.BL_MASK_CONF, "confused"),
                                 (nh.BL_MASK_BLIND, "blind"), (nh.BL_MASK_HALLU, "hallucinating")) if cond & bit]
         if self.rev >= 36 and "blind" in bad:
             # rev 36: blind only because a blindfold or towel is tied on - the cure is taking it off (opus-g414)
             off = [f"remove_{l}" for l, _, t in inv if re.search(r"\b(towel|blindfold)\b.*being worn", t)]
+            if off and self.rev >= 37:
+                # rev 37: a worn blindfold is deliberate (opus-g414 wore one against Medusa and fix_trouble took
+                # it off with her in view, ignoring the hunger): it is not a trouble at all
+                bad.remove("blind")
+                if not bad:
+                    return None
+                a = first(horn)
+                return ("being " + " and ".join(bad), a) if a else None
             if off:
                 if bad == ["blind"]:
                     return ("being blind (your own blindfold)", first(off)) if first(off) else None

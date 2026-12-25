@@ -1259,6 +1259,22 @@ class Session:
             return True
         return self.more_fix and "--More--" in "".join(line.rstrip() for line in screen.splitlines())
 
+    def _arrive_up(self, depth, pos, text):
+        """You came down the stairs and stand on this level's upstairs (items may hide them later).
+        Harness 3 rev 37: not if something teleported you as you arrived (a quantum mechanic by the stairs hit
+        opus-g108: the square it landed on became "the upstairs", go_up_stairs was offered there and Elbereth
+        refused); and upstairs already known on this level stay the main ones."""
+        tracker = self.tracker
+        if not (self.h3 and self.h3.rev >= 37):
+            tracker.up_stairs[depth] = pos
+            return
+        if re.search(r"position suddenly seems very uncertain|You feel (?:very )?disoriented", text):
+            return
+        if tracker.up_stairs.get(depth) not in (None, pos):
+            tracker.all_up.setdefault(depth, set()).add(pos)
+            return
+        tracker.up_stairs[depth] = pos
+
     def observe(self):
         """Advance past --More--, then return the text the player sees (None if the game is over)."""
         game, tracker = self.game, self.tracker
@@ -1270,8 +1286,10 @@ class Session:
                     tracker.food22 = rev >= 22
         screen = screen_text(game.obs)
         guard = 0
+        seen37 = ""
         while self._has_more(screen) and not game.done and guard < 20:
             text = self._top_message(screen)
+            seen37 += " " + text
             last = self.history[-1]["message"] if self.history else ""
             if not (self.h3 and self.h3.rev >= 9 and text.replace("--More--", "").strip() in (last or "")):
                 self.history.append({"action": "(auto) dismiss --More--", "message": text})
@@ -1286,7 +1304,7 @@ class Session:
             bl = game.obs["blstats"]
             if int(bl[12]) == pend[2] + 1:
                 tracker.enter_level(int(bl[12]), int(bl[23]))
-                tracker.up_stairs[int(bl[12])] = (int(bl[0]), int(bl[1]))
+                self._arrive_up(int(bl[12]), (int(bl[0]), int(bl[1])), seen37 + " " + self._top_message(screen))
                 if tracker.stairs2:
                     tracker.stair_dest.setdefault((pend[3], pend[2]), {})[pend[:2]] = \
                     BRANCHES.get(int(bl[23]), "another branch")
@@ -1824,9 +1842,11 @@ class Session:
         after = (int(game.obs["blstats"][0]), int(game.obs["blstats"][1]), int(game.obs["blstats"][12]))
         if kind == "go_down_stairs" and not game.done and after[2] == before[2] and "--More--" in screen_text(game.obs):
             self._pending_descent = (*before, int(obs["blstats"][23]))
+        # harness 3 rev 37: a quantum mechanic waiting by the stairs hit and teleported opus-g108 on arrival; the
+        # square it landed on was recorded as the upstairs, so go_up_stairs was offered there and Elbereth refused
         if kind == "go_down_stairs" and not game.done and after[2] == before[2] + 1:
             tracker.enter_level(after[2], int(game.obs["blstats"][23]))
-            tracker.up_stairs[after[2]] = after[:2]  # you arrive on the upstairs (items may hide them later)
+            self._arrive_up(after[2], after[:2], msg + " " + top)  # you arrive on the upstairs
             tracker.stair_dest.setdefault((int(obs["blstats"][23]), before[2]), {})[before[:2]] = \
                 BRANCHES.get(int(game.obs["blstats"][23]), "another branch")
         if self.h3:
