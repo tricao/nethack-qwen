@@ -1139,3 +1139,12 @@ lying on stairs listed as a trap, the late Castle banner.
 
 Tested on five made-up inventories (each picks the first missing item; revision 37 and below still give the fixed
 wish). Not tested in a game: no wish prompt has come up since. opus-g109 was switched to it at move 960.
+
+## Revision 39
+
+opus-g109 replayed with revision 39 from move 1200 to its death at 1497 (frozen clock): no divergence. The zap-down
+actions at moves 1226 and 1318 carry the Castle warning; UNDER STRENGTH shows on Dlvl 24 and on the Castle level
+(87 max HP, XL 11); the minotaur's fight action says not to swing at 67, 34 and 13 HP and names pray at 13.
+Wish memory and the strength thresholds were checked on made-up inputs only.
+
+Not tested: the same views in opus-g401 and opus-g432; a real wish prompt.

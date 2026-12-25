@@ -1,6 +1,6 @@
 # Harness v3: action design
 
-Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 38, behind
+Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 39, behind
 `--harness 3` on `agent.py` and `play_cli.py`. Sections 3-9 describe the harness as built; section 12 lists the
 changes made during review, and section 13 how the build differs from the reviewed design and what is not built yet.
 
@@ -366,7 +366,7 @@ pets beyond swapping places. These can come later if games reach them.
 
 ## 13. Implementation status
 
-`harness3.py`, revision 38 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
+`harness3.py`, revision 39 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
 behind its revision, so older games replay exactly as they were played.
 
 | Revision | Change |
@@ -492,3 +492,18 @@ of these the character does not have: gray dragon scale mail (or a cloak of magi
 an amulet of reflection (a shield of reflection or silver dragon scale mail counts), +2 speed boots, an amulet of
 life saving (skipped while another amulet is worn), then 2 blessed scrolls of charging. The order follows the
 wishes of expert human Valkyries in the NAO top-10 recordings.
+
+## Revision 39: the Castle pattern
+
+Five characters died to a minotaur at the Castle (opus-g438, g401, g414, g109, and g432 indirectly); three of
+them dug their way into its maze. Four changes:
+
+- **Wishes are remembered.** `wish_text` keeps the list of what it has asked for, so an unidentified wished item
+  (the amulet of reflection arrives as "a spherical amulet") is not asked for twice.
+- **Digging below Medusa warns.** In the main dungeon at or below Medusa's level (or Dlvl 21 when she is not yet
+  known), `dig_down` and zap-down say that a hole can land in the Castle's maze, where nothing teleports or digs.
+- **UNDER STRENGTH line.** From Dlvl 10, when max HP or experience level is well below the expert human medians
+  for the depth (107 HP / XL 11 at Dlvl 10, 131 / 13 at Dlvl 20, 128 / 13 at the Castle), the view says so with
+  both sets of numbers.
+- **Minotaur next to you.** `fight_M<n>` on an adjacent minotaur says not to swing and names the prayer, stairs
+  or wands offered, unless AC is -15 or better with 150+ HP.

@@ -24,7 +24,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 38  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 39  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -1624,6 +1624,10 @@ class H3:
                     lines.append(gang)
                 if crowd:
                     lines.append(crowd)
+            if self.rev >= 39 and not self.poly and int(bl[23]) == 0:
+                weak = self.under_strength(depth, int(bl[11]), int(bl[18]), int(bl[16]))
+                if weak:
+                    lines.append(weak)
             if self.rev >= 8 and getattr(self, "why", None):
                 lines.append("NOT OFFERED NOW: " + "; ".join(self.why))
             if self.poly:
@@ -2778,6 +2782,8 @@ class H3:
             acts = self.rev35_actions(obs, acts, inv, hostile)
         if self.rev >= 36:
             acts = self.rev36_actions(obs, acts, inv, hostile)
+        if self.rev >= 39:
+            acts = self.rev39_actions(obs, acts, inv, hostile)
         if self.rev >= 34:
             acts = self.rev34_actions(obs, acts, inv, hostile)
         food = [t for t in self.here if (FOOD_RE12 if self.rev >= 12 else FOOD_RE).search(t)]
@@ -3332,6 +3338,18 @@ class H3:
             return FIXED_WISH
         have = " | ".join(t for _, _, t in self.inventory_items(self.game.obs)).lower()
         amulet_worn = re.search(r"amulet[^|]*being worn", have)
+        if self.rev >= 39:
+            # rev 39: remember what was wished for - the wished amulet of reflection arrives unidentified ("a
+            # spherical amulet"), so opus-g109's next wish asked for it again
+            self.wished = getattr(self, "wished", [])
+            for need, text in ((r"gray dragon scale|cloak of magic resistance", FIXED_WISH),
+                               (r"reflection|silver dragon scale", "blessed amulet of reflection"),
+                               (r"speed boots", "blessed +2 speed boots"),
+                               (r"life saving", "blessed amulet of life saving")):
+                if text not in self.wished and not re.search(need, have):
+                    self.wished.append(text)
+                    return text
+            return "2 blessed scrolls of charging"
         for need, text in (
                 (r"gray dragon scale|cloak of magic resistance", FIXED_WISH),
                 (r"reflection|silver dragon scale", "blessed amulet of reflection"),
@@ -3341,6 +3359,47 @@ class H3:
             if text and not re.search(need, have):
                 return text
         return "2 blessed scrolls of charging"
+
+    def under_strength(self, depth, hpmax, xl, ac):
+        """Rev 39: a line for a character well below what expert human Valkyries have at this depth (medians from
+        the NAO top-10 recordings). opus-g109 reached the Castle on turn 9,300 with 87 HP at XL 11 and died there;
+        the experts arrive around turn 19,000 with 128 HP at XL 13."""
+        for at, hp_ref, xl_ref, ac_ref, hp_min, xl_min in ((25, 128, 13, -13, 110, 12), (20, 131, 13, -14, 100, 11),
+                                                           (10, 107, 11, -10, 80, 9)):
+            if depth >= at:
+                if hpmax >= hp_min and xl >= xl_min:
+                    return ""
+                return (f"UNDER STRENGTH FOR DLVL {depth}: expert human Valkyries have about {hp_ref} max HP, XL "
+                        f"{xl_ref} and AC {ac_ref} by Dlvl {at}; you have {hpmax} max HP, XL {xl}, AC {ac}. Most deep "
+                        "deaths came from arriving early. Do not go deeper yet: fight on this level and the ones "
+                        "above until you gain levels (each one adds max HP)")
+        return ""
+
+    def rev39_actions(self, obs, acts, inv, hostile):
+        """Rev 39: digging down below Medusa can land you in the Castle's maze (opus-g401, opus-g432 and opus-g109
+        died there to a minotaur with no way out), and a minotaur next to you is not to be traded blows with."""
+        bl = obs["blstats"]
+        depth, hp, hpmax, ac = int(bl[12]), int(bl[10]), int(bl[11]), int(bl[16])
+        if int(bl[23]) == 0 and depth >= (self.medusa_depth or 21):
+            for k in acts:
+                if k == "dig_down" or re.fullmatch(r"zap_\w_down", k):
+                    acts[k] += (" - WARNING: this deep a hole can drop you into the CASTLE's maze at a random spot. "
+                                "Nothing teleports and nothing digs on that level, and three characters died there "
+                                "to a minotaur with no way back. The STAIRS arrive at the Castle's upstairs, which "
+                                "you can retreat up: use them unless this is the only way to survive right now")
+        for i, m in hostile:
+            k = f"fight_M{i}"
+            if m["name"] == "minotaur" and m["dist"] <= 1 and k in acts and not (ac <= -15 and hp >= 150):
+                outs = [a for a in ("go_up_stairs", "go_down_stairs") if a in acts]
+                if "pray" in acts and not re.search(r"PROBABLY FAIL", acts["pray"]):
+                    outs.append("pray")
+                outs += [a for a in acts if re.match(r"zap_\w_at_M%d$" % i, a) and re.search(
+                    r"sleep|teleport|slow|cold|fire|lightning|striking|magic missile|death", acts[a])][:2]
+                acts[k] += (f" - MINOTAUR: up to about 95 HP in one round against your {hp}. Five characters died "
+                            "taking 'one more swing' at one. Experts melee it at AC -19 with 166 HP; you are not "
+                            "there. Do NOT swing" + (": use " + ", ".join(outs) + " first" if outs else
+                                                     " unless nothing else is offered"))
+        return acts
 
     def rev36_actions(self, obs, acts, inv, hostile):
         """Rev 36 (from the revision 35 legs): opus-g440 and opus-g441 took the stairs with monsters adjacent and
