@@ -1311,6 +1311,7 @@ class Session:
         obs = self._obs = game.obs
         self.screen = screen
         self.max_depth = max(self.max_depth, int(obs["blstats"][12]))
+        self.max_xl = max(getattr(self, "max_xl", 1), int(obs["blstats"][18]))
         self.last_turn = max(getattr(self, "last_turn", 0), int(obs["blstats"][20]))
         tracker.update(obs)
         if self.basic:
@@ -1887,8 +1888,22 @@ class Session:
 
     def summary(self):
         bl = self.game.obs["blstats"]
-        return {"steps": self.steps, "died": bool(self.game.done), "max_depth": self.max_depth,
+        xl = getattr(self, "max_xl", 1)
+        return {"steps": self.steps, "died": bool(self.game.done), "max_depth": self.max_depth, "max_xl": xl,
+                "progression": balrog_progression(self.max_depth, xl),
                 "turns": max(int(bl[20]), getattr(self, "last_turn", 0)), "score": self.game.score, "final_screen": screen_text(self.game.obs)}
+
+
+def balrog_progression(max_depth, max_xl):
+    """BALROG's NetHack progression (0-1): the chance that a human game which got this deep, or to this experience
+    level, went on to ascend - the larger of the two. Table from the BALROG benchmark (balrog-ai/BALROG)."""
+    global _BALROG
+    try:
+        _BALROG
+    except NameError:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "balrog_progression.json")) as f:
+            _BALROG = json.load(f)
+    return round(max(_BALROG.get(f"Dlvl:{max_depth}", 0.0), _BALROG.get(f"Xp:{max_xl}", 0.0)), 5)
 
 
 def main():
@@ -1951,6 +1966,8 @@ def main():
             "step": sess.steps, "mode": mode, "screen": screen, "allowed": allowed, "reason": decision["reason"],
             "action": action, "thinking": thinking, "result_message": msg, "seconds": round(dt, 2),
             "score": sess.game.score, "depth": int(bl[12]), "note": decision.get("note", ""),
+            "xl": int(bl[18]), "hp": int(bl[10]), "hpmax": int(bl[11]), "turn": int(bl[20]), "ac": int(bl[16]),
+            "pos": [int(bl[0]), int(bl[1])], "done": bool(sess.game.done),
             "usage": usage, "cost_so_far": round(cost, 4),
         }) + "\n")
         log.flush()
