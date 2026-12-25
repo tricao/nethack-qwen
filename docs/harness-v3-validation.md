@@ -1134,3 +1134,8 @@ Not tested: the non-prompt arrival path, arriving on a second upstairs of a know
 Not fixed: the monster list's 12-entry cap in crowded levels (three reports), walks planned through diagonal gaps
 the pack is too heavy for (three reports), `goto_upstairs` offered when an immovable boulder blocks it, a wand
 lying on stairs listed as a trap, the late Castle banner.
+
+## Revision 38
+
+Tested on five made-up inventories (each picks the first missing item; revision 37 and below still give the fixed
+wish). Not tested in a game: no wish prompt has come up since. opus-g109 was switched to it at move 960.

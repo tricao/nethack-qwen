@@ -1,6 +1,6 @@
 # Harness v3: action design
 
-Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 37, behind
+Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 38, behind
 `--harness 3` on `agent.py` and `play_cli.py`. Sections 3-9 describe the harness as built; section 12 lists the
 changes made during review, and section 13 how the build differs from the reviewed design and what is not built yet.
 
@@ -366,7 +366,7 @@ pets beyond swapping places. These can come later if games reach them.
 
 ## 13. Implementation status
 
-`harness3.py`, revision 37 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
+`harness3.py`, revision 38 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
 behind its revision, so older games replay exactly as they were played.
 
 | Revision | Change |
@@ -483,3 +483,12 @@ Not changed: a failed prayer answered "You feel that <god> is displeased" really
 - **`fix_trouble` and a worn blindfold.** Revision 36 made it take the blindfold off; that is dangerous on Medusa's
   level. A worn blindfold or towel is now not a trouble at all.
 - **`fix_trouble` and hunger.** Weak from hunger with a prayer that should work: it prays.
+
+## Revision 38: wishes
+
+A wish prompt was always answered with "blessed +2 gray dragon scale mail". opus-g109 recharged a wand of wishing
+while already wearing one, and the second wish was wasted on a duplicate. `H3.wish_text` now answers with the first
+of these the character does not have: gray dragon scale mail (or a cloak of magic resistance counts as having it),
+an amulet of reflection (a shield of reflection or silver dragon scale mail counts), +2 speed boots, an amulet of
+life saving (skipped while another amulet is worn), then 2 blessed scrolls of charging. The order follows the
+wishes of expert human Valkyries in the NAO top-10 recordings.

@@ -24,7 +24,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 37  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 38  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -3324,6 +3324,24 @@ class H3:
             return ("being " + " and ".join(bad), a) if a else None
         return None
 
+    def wish_text(self):
+        """What a wish prompt is answered with. Rev 38: the first thing on the experts' list that you do not have
+        yet (opus-g109 wished for the gray dragon scale mail it was already wearing): magic resistance,
+        reflection, speed boots, life saving, then scrolls of charging."""
+        if self.rev < 38:
+            return FIXED_WISH
+        have = " | ".join(t for _, _, t in self.inventory_items(self.game.obs)).lower()
+        amulet_worn = re.search(r"amulet[^|]*being worn", have)
+        for need, text in (
+                (r"gray dragon scale|cloak of magic resistance", FIXED_WISH),
+                (r"reflection|silver dragon scale", "blessed amulet of reflection"),
+                (r"speed boots", "blessed +2 speed boots"),
+                (r"life saving", None if amulet_worn else "blessed amulet of life saving"),
+                (r"$^", "2 blessed scrolls of charging")):
+            if text and not re.search(need, have):
+                return text
+        return "2 blessed scrolls of charging"
+
     def rev36_actions(self, obs, acts, inv, hostile):
         """Rev 36 (from the revision 35 legs): opus-g440 and opus-g441 took the stairs with monsters adjacent and
         were followed; the stairs were described as an escape with no word about that."""
@@ -3975,7 +3993,7 @@ class H3:
                 game.press("y")  # you read the scroll to teleport: answering by hand cost a move beside a minotaur
                 continue
             if top.startswith("For what do you wish"):
-                for c in FIXED_WISH:
+                for c in self.wish_text():
                     game.press(c)
                 game.press("\r")
                 continue
@@ -5143,10 +5161,11 @@ class H3:
                 msgs.append(top.replace("--More--", "").strip())
                 game.press("\r")
             elif self.rev >= 32 and top.startswith("For what do you wish"):
-                for c in FIXED_WISH:  # rev 32: a wand of WISHING (opus-g105 lost the Castle wand's only wish here)
+                wish = self.wish_text()  # rev 32: a wand of WISHING (opus-g105 lost the Castle wand's only wish here)
+                for c in wish:
                     game.press(c)
                 game.press("\r")
-                msgs.append(f"(the wand is WISHING: it asked for a wish and the test answered \"{FIXED_WISH}\")")
+                msgs.append(f"(the wand is WISHING: it asked for a wish and the test answered \"{wish}\")")
             elif re.search(r"What do you want to \w+.* here\?", top):
                 game.press("x")
                 game.press("\r")
