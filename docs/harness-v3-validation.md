@@ -1098,3 +1098,20 @@ lies on the altar; its summary missed scrolls that merged into a cursed stack (o
 choosing a unicorn horn that fails (opus-g443); a wand with unknown charges is offered as an escape (opus-g431);
 Elbereth is shown as protection against monsters that ignore it (opus-g410).
 
+## Revision 36
+
+From the six revision 35 legs of nine games (eight alive, opus-g440 killed by reviving trolls on Dlvl 21).
+
+Tests (frozen clock, `--switch` to revision 36 shortly before the moment):
+
+- opus-g440, moves 1780-1791: no divergence. Both stairs actions carry the follow warning whenever a troll is
+  adjacent and not otherwise; `rest_full` at move 1790 stopped after 2 turns on "a monster is next to you" with no
+  HP lost.
+- opus-g414, moves 2333-2337: no divergence. `fix_trouble` names `remove_m` (the worn blindfold).
+- One troll corpse seen while blind had no body record and so no warning; the warning now also matches by text.
+
+Not tested: Olog-hai corpses, the 250-turn cut-off, scripted crash games.
+
+Not fixed (single reports or by design): prayer failing long after the last one (Luck is not visible), the
+14-item limit of `altar_check`, an oil lamp without oil still offered, unseen attackers missing from the damage
+estimate, the 12-entry monster list.

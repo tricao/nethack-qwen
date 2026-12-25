@@ -24,7 +24,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 35  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 36  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -678,6 +678,7 @@ class Watch:
         return None
 
 
+TROLLS = ("troll", "ice troll", "rock troll", "water troll", "Olog-hai")
 BUC_STRIP = lambda t: re.sub(r"^(an?|the) ", "", re.sub(r"\b(uncursed|cursed|blessed) ", "", t))  # rev 35: an altar adds these words
 
 
@@ -999,6 +1000,15 @@ class H3:
                         self.obj_body.pop(key, None)
                     if self.rev >= 16 and key in self.thrown_mem and self.thrown_mem[key] not in text:
                         text += f" (your thrown {self.thrown_mem[key]} may be under it)"
+                elif (self.rev >= 36 and key in self.obj_mem and self.obj_body.get(key) in TROLLS
+                      and nh.glyph_is_monster(g) and not nh.glyph_is_pet(g)
+                      and nh.permonst(nh.glyph_to_mon(g)).mname in TROLLS):
+                    # rev 36: the troll standing on its own corpse's square IS the corpse, revived (opus-g440/441/443
+                    # kept seeing "a troll corpse ... a monster is standing on it" after it rose)
+                    del self.obj_mem[key]
+                    self.obj_body.pop(key, None)
+                    getattr(self, "pile_mem", {}).pop(key, None)
+                    continue
                 elif key in self.obj_mem and ((nh.glyph_is_monster(g) and not nh.glyph_is_pet(g))
                                               or nh.glyph_is_invisible(g)):
                     text = self.obj_mem[key] + (f" ({self.corpse_age_text(depth, xx, yy, self.obj_body[key])})"
@@ -1019,7 +1029,13 @@ class H3:
                         rest = [t_ for t_ in pile if t_.split(" (")[0] not in text]
                         if rest:
                             text += " (A PILE - also there when you stood on it: " + "; ".join(rest)[:160] + ")"
-                    if re.search(r"\btroll corpse", text):
+                    if self.rev >= 36:
+                        age = self.corpse_age(depth, xx, yy, self.obj_body[key]) if key in self.obj_body else None
+                        if (self.obj_body.get(key) in TROLLS or re.search(r"\b(troll|Olog-hai) corpse", text)) \
+                                and (age is None or age <= 250):
+                            text += (" (TROLLS REVIVE from their corpse, usually within about 50 turns: eat it at "
+                                     "once or expect it back - and don't rest beside it)")
+                    elif re.search(r"\btroll corpse", text):
                         text += " (TROLLS REVIVE from their corpse within about 50 turns: eat it at once or expect it back)"
                 if self.rev >= 8 and key in self.trap_mem:
                     text += " (a TRAP went off on that square)"
@@ -2760,6 +2776,8 @@ class H3:
             acts = self.rev33_actions(obs, acts, inv)
         if self.rev >= 35:
             acts = self.rev35_actions(obs, acts, inv, hostile)
+        if self.rev >= 36:
+            acts = self.rev36_actions(obs, acts, inv, hostile)
         if self.rev >= 34:
             acts = self.rev34_actions(obs, acts, inv, hostile)
         food = [t for t in self.here if (FOOD_RE12 if self.rev >= 12 else FOOD_RE).search(t)]
@@ -3282,10 +3300,30 @@ class H3:
             return (f"low HP ({hp}/{maxhp})", a) if a else None
         bad = [n for bit, n in ((nh.BL_MASK_STUN, "stunned"), (nh.BL_MASK_CONF, "confused"),
                                 (nh.BL_MASK_BLIND, "blind"), (nh.BL_MASK_HALLU, "hallucinating")) if cond & bit]
+        if self.rev >= 36 and "blind" in bad:
+            # rev 36: blind only because a blindfold or towel is tied on - the cure is taking it off (opus-g414)
+            off = [f"remove_{l}" for l, _, t in inv if re.search(r"\b(towel|blindfold)\b.*being worn", t)]
+            if off:
+                if bad == ["blind"]:
+                    return ("being blind (your own blindfold)", first(off)) if first(off) else None
+                bad.remove("blind")
+                a = first(horn)
+                return ("being " + " and ".join(bad), a) if a else None
         if bad:
             a = first(horn + (["cast_cure_blindness"] if cond & nh.BL_MASK_BLIND else []))
             return ("being " + " and ".join(bad), a) if a else None
         return None
+
+    def rev36_actions(self, obs, acts, inv, hostile):
+        """Rev 36 (from the revision 35 legs): opus-g440 and opus-g441 took the stairs with monsters adjacent and
+        were followed; the stairs were described as an escape with no word about that."""
+        near = [m["name"] for _, m in hostile if m["dist"] <= 1]
+        for k in ("go_up_stairs", "go_down_stairs"):
+            if near and k in acts:
+                acts[k] += (f" - WARNING: a monster NEXT TO YOU ({', '.join(sorted(set(near))[:3])}) usually FOLLOWS "
+                            "you on the stairs and arrives beside you (it can even land on the stairs, pushing you "
+                            "off them): this escapes only the monsters that are NOT adjacent")
+        return acts
 
     def rev35_actions(self, obs, acts, inv, hostile):
         """Rev 35 (from the revision 34 legs): opus-g428 drowned at full HP digging down beside Medusa's water,
@@ -4778,6 +4816,9 @@ class H3:
         watch = Watch(self)
         msgs = []
         batch = "5s" if on_elbereth else "20s"
+        if self.rev >= 36 and any(k[0] == depth and n in TROLLS and max(abs(k[1] - x), abs(k[2] - y)) <= 3
+                                  for k, n in self.obj_body.items()):
+            batch = "s"  # rev 36: a troll corpse is close - check after every turn (opus-g440: one revived mid-rest)
         while int(game.obs["blstats"][20]) - t0 < 300:
             bl = game.obs["blstats"]
             hp = int(bl[10])

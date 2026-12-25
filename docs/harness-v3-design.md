@@ -1,6 +1,6 @@
 # Harness v3: action design
 
-Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 35, behind
+Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 36, behind
 `--harness 3` on `agent.py` and `play_cli.py`. Sections 3-9 describe the harness as built; section 12 lists the
 changes made during review, and section 13 how the build differs from the reviewed design and what is not built yet.
 
@@ -366,7 +366,7 @@ pets beyond swapping places. These can come later if games reach them.
 
 ## 13. Implementation status
 
-`harness3.py`, revision 35 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
+`harness3.py`, revision 36 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
 behind its revision, so older games replay exactly as they were played.
 
 | Revision | Change |
@@ -459,3 +459,17 @@ prayer.
 - A wand's "empty" mark now survives a change of its curse-status words (an altar adds "uncursed"), so
   `altar_check` no longer brings an empty wand back as a zap.
 
+## Revision 36: troll and stairs fixes from the revision 35 legs
+
+Four changes, all guarded by `self.rev >= 36`:
+
+- **Troll corpses.** The revive warning now covers Olog-hai corpses and is dropped once a corpse is known to be
+  more than 250 turns old. A troll standing on the square of a remembered troll corpse is taken to be that corpse
+  revived, and the corpse leaves the item list.
+- **Resting beside a troll corpse.** `rest_full` rests one turn at a time when a troll corpse lies within 3 squares,
+  so it stops as soon as the troll is back, before the first hit.
+- **Stairs with a monster adjacent.** `go_up_stairs` and `go_down_stairs` warn that adjacent monsters follow.
+- **`fix_trouble` and a worn blindfold.** Blind only because of a worn blindfold or towel: the remedy is `remove_`.
+
+Not changed: a failed prayer answered "You feel that <god> is displeased" really does anger the god in NetHack 3.6
+(anger +1, Luck -3), so the harness's ANGRY line is right.
