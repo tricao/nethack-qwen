@@ -1148,3 +1148,10 @@ actions at moves 1226 and 1318 carry the Castle warning; UNDER STRENGTH shows on
 Wish memory and the strength thresholds were checked on made-up inputs only.
 
 Not tested: the same views in opus-g401 and opus-g432; a real wish prompt.
+
+## Revision 40
+
+opus-g111 replayed with revision 40 from move 2325 (frozen clock): at move 2329 a quantum mechanic's hit raised the
+teleport question, the harness aimed at the downstairs and the next view offers `go_down_stairs`. The game then
+differs from the recorded one, as expected. Not tested: the upstairs choice at low HP, the cancel case, and the
+level-teleport question.

@@ -24,7 +24,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 39  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 40  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -4061,6 +4061,18 @@ class H3:
                 if self.rev >= 17:
                     msgs = [t for t in msgs if "Are you sure you want to pray" not in t]
                 continue
+            if self.rev >= 40 and "Where do you want to be teleported" in top:
+                msgs = [t for t in msgs if "Where do you want to be teleported" not in t]
+                msgs.append(self.aim_teleport())
+                continue
+            if self.rev >= 40 and "To what level do you want to teleport" in top:
+                for c in str(int(game.obs["blstats"][12])):
+                    game.press(c)
+                game.press("\r")
+                msgs = [t for t in msgs if "To what level" not in t]
+                msgs.append("(TELEPORT CONTROL: a level teleport asked where to go - answered with this level, so you "
+                            "stay)")
+                continue
             if self.rev >= 16 and "Where do you want to center the cloud" in top:
                 msgs.append(self.aim_cloud())
                 continue
@@ -4128,6 +4140,30 @@ class H3:
             dx, dy = dx - sx, dy - sy
         game.press(".")
         return f"(stinking cloud centered on the {m['name']})"
+
+    def aim_teleport(self):
+        """Rev 40: with teleport control the game asks where to land (opus-g111, move 2330: the question was left
+        open and the next actions moved its cursor). Land on a staircase of this level: the upstairs when HP is under
+        half (a retreat), else the downstairs; with neither known, cancel (you stay where you are)."""
+        game, tracker = self.game, self.tracker
+        bl = game.obs["blstats"]
+        x, y, depth = int(bl[0]), int(bl[1]), int(bl[12])
+        up, down = tracker.up_stairs.get(depth), tracker.down_stairs.get(depth)
+        low = int(bl[10]) * 2 < int(bl[11])
+        order = [("upstairs", up), ("downstairs", down)] if low else [("downstairs", down), ("upstairs", up)]
+        name, pos = next(((n, p) for n, p in order if p and tuple(p) != (x, y)), (None, None))
+        if not pos:
+            game.press("\x1b")
+            return ("(TELEPORT CONTROL: the game asked where to land; no other staircase is known on this level, so "
+                    "the teleport was cancelled)")
+        dx, dy = pos[0] - x, pos[1] - y
+        while dx or dy:
+            sx, sy = (dx > 0) - (dx < 0), (dy > 0) - (dy < 0)
+            game.press(next(k for ddx, ddy, k in A.DIRS.values() if (ddx, ddy) == (sx, sy)))
+            dx, dy = dx - sx, dy - sy
+        game.press(".")
+        return (f"(TELEPORT CONTROL: the game asked where to land; aimed at the {name} of this level"
+                + (" because HP is under half)" if low else ")"))
 
     def do(self, action):
         """Carry out a harness v3 action. Returns (message, reached-downstairs (x, y, depth) or None)."""
