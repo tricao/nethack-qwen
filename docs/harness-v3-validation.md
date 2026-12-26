@@ -204,7 +204,7 @@ on seed 82 (lawful human Valkyrie), with the log replayed to see which view line
 ## opus-g82 (revision 8)
 
 A lawful human Valkyrie on seed 82, played in 36 legs of 80 moves. Legs 1-4 were started by hand, legs 5-36 by
-`runs/relay_loop.sh`; each leg's report is in `runs/opus-g82-leg<N>-report.txt` (git-ignored). The best game of the
+`relay/relay_loop.sh`; each leg's report is in `runs/opus-g82-leg<N>-report.txt` (git-ignored). The best game of the
 project: 2,805 moves, 12,885 turns, deepest Dlvl 26, score 34,626, Excalibur from a fountain. It died on arriving at
 the Castle (Dlvl 26) at 63% HP next to a minotaur; the wand of digging, offered as an escape, only dug a pit there.
 About 800 moves (legs 25-34) went on pacing next to the sleeping Medusa, waiting for prayer to be safe again.
@@ -250,7 +250,7 @@ avoid it).
 
 ## opus-g83 (revision 9)
 
-A lawful human Valkyrie on seed 83, 21 legs by `runs/relay_loop.sh` (reports in `runs/opus-g83-leg<N>-report.txt`).
+A lawful human Valkyrie on seed 83, 21 legs by `relay/relay_loop.sh` (reports in `runs/opus-g83-leg<N>-report.txt`).
 1,646 moves, 9,560 turns, Dlvl 23, score 21,709; Excalibur on the third dip. It died on Dlvl 23 holding an Elbereth
 square among snakes and multiplying gremlins: blinded by a cobra, grabbed by a python next to water, it waited a turn
 and drowned. Medusa was not reached, so revision 9's Medusa rules were not tested.
