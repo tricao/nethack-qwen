@@ -1,6 +1,6 @@
 # Harness v3: action design
 
-Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 40, behind
+Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 41, behind
 `--harness 3` on `agent.py` and `play_cli.py`. Sections 3-9 describe the harness as built; section 12 lists the
 changes made during review, and section 13 how the build differs from the reviewed design and what is not built yet.
 
@@ -366,7 +366,7 @@ pets beyond swapping places. These can come later if games reach them.
 
 ## 13. Implementation status
 
-`harness3.py`, revision 40 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
+`harness3.py`, revision 41 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
 behind its revision, so older games replay exactly as they were played.
 
 | Revision | Change |
@@ -514,3 +514,11 @@ With teleport control the game asks "Where do you want to be teleported?" and th
 so the next actions moved its cursor (opus-g111, moves 2330-2341). `aim_teleport` now answers it: the downstairs
 of the level, or the upstairs when HP is under half; with neither known the teleport is cancelled. A level
 teleport's "To what level" question is answered with the current level, so the character stays.
+
+## Revision 41: approach stops short of other hostiles
+
+`approach_M<n>` no longer takes a step that would put the character next to a hostile other than its target; it
+stops and says which monster. It also refuses to walk toward a target that has four or more other hostiles within
+4 squares of it. Ogres, giants, trolls, demons, vampires and liches carry a MAY ZAP WANDS tag, since
+their listed damage covers melee only. opus-g111 died at full HP in a throne-room doorway to an ogre king's wand
+of sleep; opus-g413 died to an ogre king's wand of death.

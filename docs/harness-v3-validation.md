@@ -1155,3 +1155,12 @@ opus-g111 replayed with revision 40 from move 2325 (frozen clock): at move 2329 
 teleport question, the harness aimed at the downstairs and the next view offers `go_down_stairs`. The game then
 differs from the recorded one, as expected. Not tested: the upstairs choice at low HP, the cancel case, and the
 level-teleport question.
+
+## Revision 41
+
+opus-g111 replayed with revision 41 from move 3550 (frozen clock), no divergence up to the fatal move 3557. There
+`approach_M3` is now refused ("stands among 6 other hostiles"), so the character does not enter the throne-room
+doorway. The ogre king that killed it was not in view before the step, which is why the first version of the fix
+(stop before stepping next to a second visible hostile) did not fire; the crowd rule was added for that. The MAY
+ZAP WANDS tag shows on the storm giant, the troll and the ogre king. Not tested: the stop beside a visible second
+hostile.

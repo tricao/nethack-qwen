@@ -24,7 +24,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 40  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 41  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -924,6 +924,10 @@ class H3:
             if (m["char"] in ("@", "C") or re.search(r"\b(orc|Uruk-hai|dwarf|gnome|kobold|hobbit)\b", name)
                     or name.endswith(("orc", "-hai"))) and not (self.rev >= 9 and re.search(r"zombie|mummy", name)):
                 out.append("USES ITEMS: may shoot, throw potions (sleep, paralysis) or zap wands from a distance")
+            elif self.rev >= 41 and m["char"] in ("O", "H", "T", "&", "V", "L"):
+                # rev 41: ogre kings killed opus-g413 (wand of death) and opus-g111 (wand of sleep)
+                out.append("MAY ZAP WANDS (sleep, death, lightning): its listed damage is melee only - a ray ignores "
+                           "your HP unless you have reflection or the resistance")
             if name in ("brown pudding", "black pudding"):
                 out.append("hitting it with an iron weapon SPLITS it in two" + ("; its bite rots leather armor"
                                                                                if name == "brown pudding" else
@@ -6440,6 +6444,25 @@ class H3:
             if not p:
                 return "(no free way to it) " + " | ".join(msgs)
             nx, ny = p[0]
+            if self.rev >= 41:
+                # the target stands in a crowd (a throne room, a zoo): more wait unseen beside the way in
+                crowd = [m for m in self.scan_monsters(obs) if m["status"] == "hostile"
+                         and (m["x"], m["y"]) != (now["x"], now["y"]) and m["dist"] > 1
+                         and max(abs(m["x"] - now["x"]), abs(m["y"] - now["y"])) <= 4]
+                if len(crowd) >= 4:
+                    return (f"(not walked: the {now['name']} stands among {len(crowd)} other hostiles, and more may "
+                            "wait unseen beside the way in - stay out of their line and let them come to you one at "
+                            "a time, or leave) " + " | ".join(msgs))
+                # rev 41: never step next to a hostile other than the target (opus-g111 was walked into a throne
+                # room's doorway beside an awake ogre king, which put it to sleep with a wand and killed it)
+                other = [m for m in self.scan_monsters(obs) if m["status"] == "hostile" and m is not now
+                         and (m["x"], m["y"]) != (now["x"], now["y"])
+                         and max(abs(m["x"] - nx), abs(m["y"] - ny)) <= 1 and m["dist"] > 1]
+                if other:
+                    return (f"(stopped: the next step would put you next to the {other[0]['name']}"
+                            + (f" and {len(other) - 1} more" if len(other) > 1 else "")
+                            + " - fight from here, where fewer can reach you, or use a ranged attack) "
+                            + " | ".join(msgs))
             game.press(next(k for dx, dy, k in A.DIRS.values() if (dx, dy) == (nx - x, ny - y)))
             ok, m = self.settle()
             msgs += m
