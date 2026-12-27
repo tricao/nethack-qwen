@@ -1,6 +1,6 @@
 # Harness v3: action design
 
-Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 42, behind
+Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 43, behind
 `--harness 3` on `agent.py` and `play_cli.py`. Sections 3-9 describe the harness as built; section 12 lists the
 changes made during review, and section 13 how the build differs from the reviewed design and what is not built yet.
 
@@ -366,7 +366,7 @@ pets beyond swapping places. These can come later if games reach them.
 
 ## 13. Implementation status
 
-`harness3.py`, revision 42 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
+`harness3.py`, revision 43 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
 behind its revision, so older games replay exactly as they were played.
 
 | Revision | Change |
@@ -535,5 +535,13 @@ sleeping court, and each refusal used up a move.
 - Stillness is recorded per square, so several monsters of one name each get their own "has not moved for N moves".
   Before, one record was shared by every monster of a name and a sleeping court was never shown as asleep.
 - A monster seen for the first time counts as awake for its first 3 moves in view.
-- The count restarts when the monster was not seen on that square on the previous move. (The first version kept
-  a square's count for 20 moves, so in fable-g112 a unicorn pacing between squares was shown as not having moved.)
+- A square keeps its count for 20 moves after the monster was last seen there.
+
+## Revision 43: the stillness count restarts when a monster leaves
+
+Revision 42 kept a square's count for 20 moves, so in fable-g112 a unicorn pacing between squares was shown as "has
+not moved". From revision 43 the count restarts when the monster was not seen on that square on the previous move.
+
+This was first written into revision 42 itself, after fable-g112 had played moves 800 to 1600 on it. That changed
+which actions those moves offered, and the game could no longer be replayed (`approach_M1` missing). A revision's
+behaviour must not change once a game has played moves on it.

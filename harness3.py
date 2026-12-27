@@ -24,7 +24,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 42  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 43  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -1391,7 +1391,9 @@ class H3:
                     self.still[k] = (m["x"], m["y"], step)
                 k2 = (depth, m["name"], m["x"], m["y"])
                 r2 = self.still2.get(k2)
-                if r2 is None or step - r2[1] > 1:  # not seen there on the previous move: it moved or is new
+                # rev 43: not seen there on the previous move means it moved or is new (rev 42 kept a square's
+                # count for 20 moves, so a monster pacing between squares was shown as not having moved)
+                if r2 is None or step - r2[1] > (1 if self.rev >= 43 else 20):
                     self.still2[k2] = [step, step]
                 else:
                     r2[1] = step

@@ -1177,3 +1177,9 @@ Replays with the frozen clock, switching to revision 42 shortly before the move 
   doorway that ended the game cannot be chosen. The replay stops there, so move 3557 itself was not reached.
 - Not tested: the lone awake kobold shaman of moves 693 and 695, and play past these points.
 
+## Revision 43
+
+fable-g112 (moves 800 to 1600 on revision 42, switched to 43 at 1600): the game server replays all 1600 moves and
+starts again. Before the split into a separate revision it stopped with `KeyError: 'approach_M1'`. The new count
+itself has not been checked in play.
+
