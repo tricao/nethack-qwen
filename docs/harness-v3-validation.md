@@ -1183,3 +1183,25 @@ fable-g112 (moves 800 to 1600 on revision 42, switched to 43 at 1600): the game 
 starts again. Before the split into a separate revision it stopped with `KeyError: 'approach_M1'`. The new count
 itself has not been checked in play.
 
+## Revision 44
+
+- The message pattern picks out the monster in "The quasit picks up a wand.", "The ogre king zaps a wand of sleep!",
+  "The forest centaur zaps an iron wand!" and "The hill orc picks up a long wand.", and nothing in "The gnome picks
+  up a dagger."
+- haiku-g117 replayed with the frozen clock, switched to revision 44 at move 640, no divergence. After the rest at
+  move 676 prints "The quasit picks up a wand", the view before the fatal move 677 tags the adjacent quasit HAS A
+  WAND.
+- Not tested: a "zaps" message in play, and a second monster of the same name on the level.
+
+## Revision 45
+
+- The floors were checked on made-up figures and against the ten Haiku deaths: all nine early deaths were below the
+  floor for the depth they died on.
+- Replays under revision 45 from move 1, frozen clock. haiku-g119 diverges at move 83, haiku-g114 at move 92 and
+  haiku-g123 at move 291, each because `descend` or `go_down_stairs` was withheld; the view gives the reason under
+  NOT OFFERED NOW. haiku-g122 does not diverge: its level had no exploration target left at each descent.
+- haiku-g118 to move 110: no divergence. At move 90 (Dlvl 4, XL 2, 27 max HP) and move 106 `go_down_stairs` carries
+  the note, and the Dlvl 5 view shows the UNDER STRENGTH line.
+- Not tested: play with the new rule (whether a player explores and levels up, or finds another way down), the
+  Hungry exception, and the notes on `dig_down`.
+

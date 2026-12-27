@@ -1,6 +1,6 @@
 # Harness v3: action design
 
-Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 43, behind
+Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 45, behind
 `--harness 3` on `agent.py` and `play_cli.py`. Sections 3-9 describe the harness as built; section 12 lists the
 changes made during review, and section 13 how the build differs from the reviewed design and what is not built yet.
 
@@ -366,7 +366,7 @@ pets beyond swapping places. These can come later if games reach them.
 
 ## 13. Implementation status
 
-`harness3.py`, revision 43 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
+`harness3.py`, revision 45 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
 behind its revision, so older games replay exactly as they were played.
 
 | Revision | Change |
@@ -545,3 +545,30 @@ not moved". From revision 43 the count restarts when the monster was not seen on
 This was first written into revision 42 itself, after fable-g112 had played moves 800 to 1600 on it. That changed
 which actions those moves offered, and the game could no longer be replayed (`approach_M1` missing). A revision's
 behaviour must not change once a game has played moves on it.
+
+## Revision 44: a monster seen with a wand is tagged
+
+From haiku-g117, killed by a quasit's wand of lightning while resting on Elbereth. The messages had said "The quasit
+picks up a wand", but revision 41's MAY ZAP WANDS tag goes by monster type and a quasit is not one of them.
+
+- A monster whose name appears in a "picks up ... wand" or "zaps ... wand" message is remembered for that level and
+  tagged HAS A WAND, with the note that Elbereth does not stop a ray.
+- The record is by name, so every monster of that name on the level carries the tag.
+
+## Revision 45: under strength from Dlvl 5, and the stairs down held back
+
+Nine of ten Haiku 5.5 games (haiku-g114 to g123) died on Dlvl 6 to 12 at XL 3 to 8, and the fine-tuned Qwen dies the
+same way. The revision 39 line started at Dlvl 10, after they were already too deep.
+
+- The UNDER STRENGTH line now also covers Dlvl 5 to 9. Floors (max HP, XL): Dlvl 5: 40, 5; Dlvl 6: 48, 6; Dlvl 7:
+  55, 6; Dlvl 8: 62, 7; Dlvl 9: 70, 8. They sit between the 10th and 25th percentile of expert Valkyries on first
+  reaching each depth (430 to 500 sessions per depth in the NAO top-10 recordings); the line quotes the 25th
+  percentile. Those sessions include returns to a level, so the medians are too high to use as floors.
+- When the character would be under strength one level down, `descend` and `go_down_stairs` are withheld while the
+  level still has an exploration target, no hostile is in view and the character is not Hungry or worse. The reason
+  is given under NOT OFFERED NOW. With a hostile in view the stairs stay, as an escape.
+- Otherwise those two actions, and `dig_down` and `zap_<wand>_down`, carry an UNDER STRENGTH note with the numbers.
+- `goto_downstairs` is untouched: standing on the stairs is the safe place to fight from.
+- Main dungeon only, and not while polymorphed.
+- Not covered: a level that is fully explored. The stairs come back there, with the note, since waiting on an empty
+  level gains nothing.

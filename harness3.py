@@ -24,7 +24,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 43  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 45  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -682,6 +682,12 @@ TROLLS = ("troll", "ice troll", "rock troll", "water troll", "Olog-hai")
 BUC_STRIP = lambda t: re.sub(r"^(an?|the) ", "", re.sub(r"\b(uncursed|cursed|blessed) ", "", t))  # rev 35: an altar adds these words
 
 
+# rev 45: depth -> (max HP floor, XL floor, experts' 25th-percentile max HP, XL, 75th-percentile AC) on first arrival,
+# from 430 to 500 expert Valkyrie sessions per depth in the NAO top-10 recordings
+SHALLOW_STRENGTH = {5: (40, 5, 59, 6, -2), 6: (48, 6, 65, 6, -3), 7: (55, 6, 72, 7, -3), 8: (62, 7, 77, 8, -4),
+                    9: (70, 8, 82, 9, -5)}
+
+
 class H3:
     def __init__(self, sess, rev=HARNESS3_REV):
         self.s, self.rev = sess, rev
@@ -724,6 +730,7 @@ class H3:
         self.last_msgs = ""         # rev 8: messages of the last action
         self.still = {}             # rev 9: (depth, name) -> (x, y, step first seen there)
         self.still2 = {}            # rev 42: (depth, name, x, y) -> [step first seen there, step last seen there]
+        self.wand_takers = set()    # rev 44: (depth, monster name) seen picking up or zapping a wand
         self.all_mons = []          # rev 9: every monster on the map now
         self.empty_wands = set()    # rev 9: inventory texts of wands that said "Nothing happens"
         self.wet_seen = {}          # rev 32: depth -> most water squares seen at once (Medusa's level is mostly water)
@@ -930,6 +937,10 @@ class H3:
             if (m["char"] in ("@", "C") or re.search(r"\b(orc|Uruk-hai|dwarf|gnome|kobold|hobbit)\b", name)
                     or name.endswith(("orc", "-hai"))) and not (self.rev >= 9 and re.search(r"zombie|mummy", name)):
                 out.append("USES ITEMS: may shoot, throw potions (sleep, paralysis) or zap wands from a distance")
+            elif self.rev >= 44 and (int(obs["blstats"][12]), name) in self.wand_takers:
+                # rev 44: haiku-g117 rested on Elbereth beside a quasit that had just picked up a wand of lightning
+                out.append("HAS A WAND (it was seen picking one up or zapping it): a ray ignores your HP and "
+                           "Elbereth does not stop it - kill it now, or get out of its line and off the level")
             elif self.rev >= 41 and m["char"] in ("O", "H", "T", "&", "V", "L"):
                 # rev 41: ogre kings killed opus-g413 (wand of death) and opus-g111 (wand of sleep)
                 out.append("MAY ZAP WANDS (sleep, death, lightning): its listed damage is melee only - a ray ignores "
@@ -2804,6 +2815,8 @@ class H3:
             acts = self.rev36_actions(obs, acts, inv, hostile)
         if self.rev >= 39:
             acts = self.rev39_actions(obs, acts, inv, hostile)
+        if self.rev >= 45:
+            acts = self.rev45_actions(obs, acts, inv, hostile)
         if self.rev >= 34:
             acts = self.rev34_actions(obs, acts, inv, hostile)
         food = [t for t in self.here if (FOOD_RE12 if self.rev >= 12 else FOOD_RE).search(t)]
@@ -3384,6 +3397,17 @@ class H3:
         """Rev 39: a line for a character well below what expert human Valkyries have at this depth (medians from
         the NAO top-10 recordings). opus-g109 reached the Castle on turn 9,300 with 87 HP at XL 11 and died there;
         the experts arrive around turn 19,000 with 128 HP at XL 13."""
+        if self.rev >= 45 and depth < 10:
+            # rev 45: Dlvl 5-9 as well. Nine of ten Haiku games died on Dlvl 6-12 at XL 3-8, and the fine-tuned
+            # Qwen dies the same way. Floors sit between the experts' 10th and 25th percentile on first arrival.
+            row = SHALLOW_STRENGTH.get(depth)
+            if not row or (hpmax >= row[0] and xl >= row[1]):
+                return ""
+            return (f"UNDER STRENGTH FOR DLVL {depth}: three in four expert human Valkyries arrive here with at "
+                    f"least {row[2]} max HP and XL {row[3]} (AC {row[4]} or better); you have {hpmax} max HP, XL "
+                    f"{xl}, AC {ac}. Ants, soldiers and dwarves here kill a character this weak in two or three "
+                    "turns. Do not go deeper: explore this level fully, fight one monster at a time from the "
+                    "stairs, and go back UP a level if the fights here cost more than half your HP")
         for at, hp_ref, xl_ref, ac_ref, hp_min, xl_min in ((25, 128, 13, -13, 110, 12), (20, 131, 13, -14, 100, 11),
                                                            (10, 107, 11, -10, 80, 9)):
             if depth >= at:
@@ -3394,6 +3418,44 @@ class H3:
                         "deaths came from arriving early. Do not go deeper yet: fight on this level and the ones "
                         "above until you gain levels (each one adds max HP)")
         return ""
+
+    def rev45_actions(self, obs, acts, inv, hostile):
+        """Rev 45: a character that would be under strength one level down is not offered the stairs down while
+        this level still has unexplored ground and nothing hostile is in view (so the stairs stay an escape)."""
+        bl = obs["blstats"]
+        depth = int(bl[12])
+        if int(bl[23]) != 0 or self.poly:
+            return acts
+        weak = self.under_strength(depth + 1, int(bl[11]), int(bl[18]), int(bl[16]))
+        if not weak:
+            return acts
+        m = re.search(r"you have (\d+ max HP, XL \d+)", weak)
+        need = self.strength_floor(depth + 1)
+        note = (f"you have {m.group(1) if m else 'too little HP'}; Dlvl {depth + 1} needs about {need[0]} max HP "
+                f"and XL {need[1]}")
+        hungry = int(bl[21]) >= 2  # Hungry or worse: food may only be found deeper
+        for k in acts:
+            if k == "dig_down" or re.fullmatch(r"zap_\w_down", k):
+                acts[k] += f" - UNDER STRENGTH for the next level ({note}): only as an escape"
+        more = any(re.fullmatch(r"explore_\d+", k) for k in acts)
+        if more and not hostile and not hungry:
+            gone = [k for k in ("descend", "go_down_stairs") if acts.pop(k, None)]
+            if gone:
+                self.why.append(f"{' / '.join(gone)}: UNDER STRENGTH for the next level ({note}) - explore the rest "
+                                "of this level first; the stairs come back when it is explored, or as an escape "
+                                "when a hostile is in view")
+        else:
+            for k in ("descend", "go_down_stairs"):
+                if k in acts:
+                    acts[k] += (f" - UNDER STRENGTH for the next level ({note}): go down only to escape, or when "
+                                "nothing is left to fight or explore here")
+        return acts
+
+    def strength_floor(self, depth):
+        """Rev 45: (max HP, XL) below which a character counts as under strength at this depth."""
+        if depth < 10:
+            return SHALLOW_STRENGTH.get(depth, (0, 0))[:2]
+        return (110, 12) if depth >= 25 else (100, 11) if depth >= 20 else (80, 9)
 
     def rev39_actions(self, obs, acts, inv, hostile):
         """Rev 39: digging down below Medusa can land you in the Castle's maze (opus-g401, opus-g432 and opus-g109
@@ -5476,6 +5538,10 @@ class H3:
                     self.terrain_seen.clear()
             for name in re.findall(r"(?:kill|destroy)\w* (?:the |it)?([A-Za-z -]+?)!", joined):
                 self.recent.pop((depth, name.strip()), None)
+            if self.rev >= 44:
+                for name in re.findall(r"[Tt]he ([a-zA-Z][a-zA-Z' -]*?) (?:picks up|zaps) (?:an? |\d+ |the )?"
+                                       r"[a-zA-Z -]*wand", joined):
+                    self.wand_takers.add((depth, name.strip()))
             if self.rev >= 23:
                 self._looked = None  # rev 23: look again after every action (a fast kill takes no game turn, so the
                 #                      engraving you fought on and the corpse you ate were shown as still there)
