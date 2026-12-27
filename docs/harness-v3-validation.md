@@ -1164,3 +1164,16 @@ doorway. The ogre king that killed it was not in view before the step, which is 
 (stop before stepping next to a second visible hostile) did not fire; the crowd rule was added for that. The MAY
 ZAP WANDS tag shows on the storm giant, the troll and the ogre king. Not tested: the stop beside a visible second
 hostile.
+
+## Revision 42
+
+Replays with the frozen clock, switching to revision 42 shortly before the move in question.
+
+- fable-g112 move 733 (switched at 720): `approach_M3`, a troll asleep among hobgoblins, refused under revision 41,
+  now walks and ends next to it. No divergence before it.
+- fable-g112 move 689 (switched at 680): `approach_M1` is no longer offered there. Which monsters counted as awake
+  was not examined.
+- opus-g111 (switched at 3540): `approach_M1` at move 3555 is no longer offered, so the walk toward the throne-room
+  doorway that ended the game cannot be chosen. The replay stops there, so move 3557 itself was not reached.
+- Not tested: the lone awake kobold shaman of moves 693 and 695, and play past these points.
+

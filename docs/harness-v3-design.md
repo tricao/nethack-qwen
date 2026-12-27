@@ -1,6 +1,6 @@
 # Harness v3: action design
 
-Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 41, behind
+Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 42, behind
 `--harness 3` on `agent.py` and `play_cli.py`. Sections 3-9 describe the harness as built; section 12 lists the
 changes made during review, and section 13 how the build differs from the reviewed design and what is not built yet.
 
@@ -366,7 +366,7 @@ pets beyond swapping places. These can come later if games reach them.
 
 ## 13. Implementation status
 
-`harness3.py`, revision 41 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
+`harness3.py`, revision 42 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
 behind its revision, so older games replay exactly as they were played.
 
 | Revision | Change |
@@ -522,3 +522,18 @@ stops and says which monster. It also refuses to walk toward a target that has f
 4 squares of it. Ogres, giants, trolls, demons, vampires and liches carry a MAY ZAP WANDS tag, since
 their listed damage covers melee only. opus-g111 died at full HP in a throne-room doorway to an ogre king's wand
 of sleep; opus-g413 died to an ogre king's wand of death.
+
+## Revision 42: the crowd rule counts awake monsters only
+
+From fable-g112, where revision 41's crowd rule refused walks to sleeping monsters and to a lone awake one near a
+sleeping court, and each refusal used up a move.
+
+- `approach_` is refused only when two or more other hostiles within 4 squares of the target are awake (have moved,
+  or were first seen, in the last 3 moves). Sleeping ones no longer count, for this rule or for the stop before a
+  step beside a second hostile.
+- `approach_` is not offered at all when it would be refused.
+- Stillness is recorded per square, so several monsters of one name each get their own "has not moved for N moves".
+  Before, one record was shared by every monster of a name and a sleeping court was never shown as asleep.
+- A monster seen for the first time counts as awake for its first 3 moves in view.
+- The count restarts when the monster was not seen on that square on the previous move. (The first version kept
+  a square's count for 20 moves, so in fable-g112 a unicorn pacing between squares was shown as not having moved.)

@@ -24,7 +24,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 41  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 42  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -723,6 +723,7 @@ class H3:
         self.food_stops = set()     # rev 15: squares a walk already stopped at for food
         self.last_msgs = ""         # rev 8: messages of the last action
         self.still = {}             # rev 9: (depth, name) -> (x, y, step first seen there)
+        self.still2 = {}            # rev 42: (depth, name, x, y) -> [step first seen there, step last seen there]
         self.all_mons = []          # rev 9: every monster on the map now
         self.empty_wands = set()    # rev 9: inventory texts of wands that said "Nothing happens"
         self.wet_seen = {}          # rev 32: depth -> most water squares seen at once (Medusa's level is mostly water)
@@ -809,6 +810,11 @@ class H3:
     def still_for(self, m):
         """Rev 9: moves this monster has stood on the same square (it was seen there each time)."""
         bl = self.game.obs["blstats"]
+        if self.rev >= 42:
+            # rev 42: per square, so several monsters of one name each keep their own count (fable-g112: a court
+            # of sleeping hobgoblins was never shown as asleep)
+            r2 = self.still2.get((int(bl[12]), m["name"], m["x"], m["y"]))
+            return self.tracker.step - r2[0] if r2 else 0
         rec = self.still.get((int(bl[12]), m["name"]))
         return self.tracker.step - rec[2] if rec and rec[:2] == (m["x"], m["y"]) else 0
 
@@ -1383,6 +1389,12 @@ class H3:
                 prev = self.still.get(k)
                 if prev is None or prev[:2] != (m["x"], m["y"]):
                     self.still[k] = (m["x"], m["y"], step)
+                k2 = (depth, m["name"], m["x"], m["y"])
+                r2 = self.still2.get(k2)
+                if r2 is None or step - r2[1] > 1:  # not seen there on the previous move: it moved or is new
+                    self.still2[k2] = [step, step]
+                else:
+                    r2[1] = step
         else:
             self.mons = self.scan_monsters(obs)[:8]
         if self.rev >= 7:
@@ -2217,6 +2229,8 @@ class H3:
                                                                                   and self.no_melee(obs, m)):
                 if self.rev >= 7 and not self.path({(m["x"] + dx, m["y"] + dy) for dx, dy, _ in A.DIRS.values()}):
                     continue  # rev 7: no free way to it now (attacks are no longer hidden after failing)
+                if self.rev >= 42 and len(self.awake_crowd(obs, m)) >= 2:
+                    continue  # rev 42: approach3 would refuse, so don't offer it
                 acts[f"approach_M{i}"] = f"walk toward M{i} {m['name']} until next to it"
         in_line = [(i, m, self.in_line(obs, m)) for i, m in hostile if m["name"] != "unseen monster"]
         in_line = [(i, m, d) for i, m, d in in_line if d and not (m["name"] == "gas spore" and m["dist"] < 2)][:3]
@@ -6420,6 +6434,13 @@ class H3:
             msgs.append("(the door is stuck, not locked: trying again usually works)")
         return " | ".join(msgs[-4:])
 
+    def awake_crowd(self, obs, mon):
+        """Rev 42: the other hostiles within 4 squares of this monster that are not next to you and have moved in
+        the last 3 moves (so are awake)."""
+        return [m for m in self.scan_monsters(obs) if m["status"] == "hostile"
+                and (m["x"], m["y"]) != (mon["x"], mon["y"]) and m["dist"] > 1
+                and max(abs(m["x"] - mon["x"]), abs(m["y"] - mon["y"])) <= 4 and self.still_for(m) < 3]
+
     def approach3(self, mon):
         game = self.game
         watch = Watch(self)
@@ -6449,15 +6470,20 @@ class H3:
                 crowd = [m for m in self.scan_monsters(obs) if m["status"] == "hostile"
                          and (m["x"], m["y"]) != (now["x"], now["y"]) and m["dist"] > 1
                          and max(abs(m["x"] - now["x"]), abs(m["y"] - now["y"])) <= 4]
-                if len(crowd) >= 4:
-                    return (f"(not walked: the {now['name']} stands among {len(crowd)} other hostiles, and more may "
+                if self.rev >= 42:
+                    # rev 42: only awake ones count, and two are enough (fable-g112: refused beside a sleeping court)
+                    crowd = self.awake_crowd(obs, now)
+                if len(crowd) >= (2 if self.rev >= 42 else 4):
+                    return (f"(not walked: the {now['name']} stands among {len(crowd)} other "
+                            + ("awake " if self.rev >= 42 else "") + "hostiles, and more may "
                             "wait unseen beside the way in - stay out of their line and let them come to you one at "
                             "a time, or leave) " + " | ".join(msgs))
                 # rev 41: never step next to a hostile other than the target (opus-g111 was walked into a throne
                 # room's doorway beside an awake ogre king, which put it to sleep with a wand and killed it)
                 other = [m for m in self.scan_monsters(obs) if m["status"] == "hostile" and m is not now
                          and (m["x"], m["y"]) != (now["x"], now["y"])
-                         and max(abs(m["x"] - nx), abs(m["y"] - ny)) <= 1 and m["dist"] > 1]
+                         and max(abs(m["x"] - nx), abs(m["y"] - ny)) <= 1 and m["dist"] > 1
+                         and not (self.rev >= 42 and self.still_for(m) >= 3)]
                 if other:
                     return (f"(stopped: the next step would put you next to the {other[0]['name']}"
                             + (f" and {len(other) - 1} more" if len(other) > 1 else "")
