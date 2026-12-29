@@ -24,7 +24,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 45  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 46  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -688,6 +688,9 @@ SHALLOW_STRENGTH = {5: (40, 5, 59, 6, -2), 6: (48, 6, 65, 6, -3), 7: (55, 6, 72,
                     9: (70, 8, 82, 9, -5)}
 
 
+STUCK_MOVES = 40  # rev 46: how long a boulder that would not move stays closed in that direction
+
+
 class H3:
     def __init__(self, sess, rev=HARNESS3_REV):
         self.s, self.rev = sess, rev
@@ -707,6 +710,9 @@ class H3:
         # rev 3
         self.locked = set()      # (depth, x, y) of doors found locked
         self.blocked = set()     # (depth, x, y) of boulders that would not move
+        self.stuck = {}          # rev 46: (depth, x, y) of such a boulder -> {direction of the push: move number}
+        self.tune_hist = {}      # rev 46: depth -> [(tune played, gears, tumblers)] at the drawbridge
+        self.passtune = None     # rev 46: the tune that worked
         self.bad = {}            # (depth, x, y) -> step an exploration target could not be reached
         self.obj_mem = {}        # (depth, x, y) -> last item seen there (a monster may stand on it now)
         self.wand_hints = {}     # rev 16: wand name -> what its engrave-test showed
@@ -1332,6 +1338,8 @@ class H3:
         tracker = self.tracker
         bl = obs["blstats"]
         x, y, depth = int(bl[0]), int(bl[1]), int(bl[12])
+        if self.rev >= 46:
+            self.prune_stuck(obs)
         unknown_here = (self.rev >= 7 and tracker.under_me.get((depth, x, y)) is None
                         and (depth, x, y) not in self.blocked)
         hit22 = self.rev >= 22 and re.search(r"You are hit by|hits you!", getattr(self, "last_msgs", "") or "")
@@ -1526,7 +1534,14 @@ class H3:
                                  "from straight in front lowers it (zap_<wand>_<direction> appears when you are in "
                                  "line, within 8 squares); a wand of striking or force bolt destroys it" + (
                                      "; the KNOCK spell lowers it too (cast_knock_<direction>, in line)"
-                                     if self.rev >= 30 else "") + ". Soldiers, "
+                                     if self.rev >= 30 else "") + (
+                                     "; a flute, horn, harp or bugle finds the PASSTUNE that lowers it: stand on the "
+                                     "bank square straight in front of the drawbridge (next to the moat square it "
+                                     "spans) and play_passtune_<letter> appears - each try is one move and the "
+                                     "harness works the tune out from the clicks, usually within 8 tries. With no "
+                                     "opener at all: push a boulder into the moat square in front of the raised "
+                                     "bridge, then destroy the bridge with striking or force bolt and walk in"
+                                     if self.rev >= 46 else "") + ". Soldiers, "
                                  "sea monsters in the moat (stay a square off the water) and a court inside. There "
                                  "are NO downstairs: the way on is a trap door at the far east end, into Gehennom "
                                  "(fire resistance needed). The tower in a corner holds a wand of wishing")
@@ -1981,7 +1996,11 @@ class H3:
                              + ", ".join(A.offset_text(bx - x, by - y) for bx, by in stuck[:3])
                              + (". The way past them is closed from this side unless you break one: stand next "
                                 "to it and zap a wand of striking (it shatters) or digging at it - the zap action "
-                                "for that direction appears there - or look for another route." if self.rev >= 23
+                                "for that direction appears there - or look for another route." + (
+                                    " A boulder that stuck one way can still be pushed another way, and one that a "
+                                    "monster blocked moves once the monster has gone: push_<direction> stays offered "
+                                    "for the other directions, and comes back for the same one after "
+                                    f"{STUCK_MOVES} moves." if self.rev >= 46 else "") if self.rev >= 23
                                 else ". The way past them is closed from this side: look for another route."))
         if self.rev >= 23:
             for sx_, sy_ in sorted(set(tracker.all_down.get(depth, ())) | ({tracker.down_stairs[depth]}
@@ -2630,7 +2649,7 @@ class H3:
                 if dx and dy and (self.blocks_diag(glyphs, depth, tx, ty) or (x, y) in doors
                                   or under in A.OPEN_DOORS | A.CLOSED_DOORS):
                     continue
-                if (depth, tx, ty) in self.blocked:
+                if self.stuck_dir(depth, tx, ty, d):
                     continue
             elif dx and dy and (c in A.OPEN_DOORS | A.CLOSED_DOORS | {A.DOORWAY} or under in A.OPEN_DOORS
                                 | A.CLOSED_DOORS | {A.DOORWAY} or (tx, ty) in doors or (x, y) in doors):
@@ -2817,6 +2836,8 @@ class H3:
             acts = self.rev39_actions(obs, acts, inv, hostile)
         if self.rev >= 45:
             acts = self.rev45_actions(obs, acts, inv, hostile)
+        if self.rev >= 46:
+            acts = self.rev46_actions(obs, acts, inv, hostile)
         if self.rev >= 34:
             acts = self.rev34_actions(obs, acts, inv, hostile)
         food = [t for t in self.here if (FOOD_RE12 if self.rev >= 12 else FOOD_RE).search(t)]
@@ -2907,6 +2928,8 @@ class H3:
                 if any(re.search(r"in vain|won't roll|Perhaps that's why|You try to move the boulder|stuck", t)
                        for t in m):
                     self.blocked.add((depth, x + dx, y + dy))
+                    if self.rev >= 46:
+                        self.stuck.setdefault((depth, x + dx, y + dy), {})[d] = self.tracker.step
                 why = "it won't move any farther (another boulder, a wall or a monster is behind it)"
                 break
             n += 1
@@ -3064,6 +3087,8 @@ class H3:
                             if not (0 <= cy < glyphs.shape[0] and 0 <= cx < glyphs.shape[1]):
                                 break
                             c = A.cmap_at(glyphs, cx, cy)
+                            if self.rev >= 46 and self.is_boulder(obs, cx, cy):
+                                break
                             if c in (37, 38):
                                 acts[f"zap_{l}_{d}"] = (f"zap {l} - {t} {d} at the raised drawbridge: if it is "
                                                         "opening the bridge comes down; striking would destroy it")
@@ -3142,6 +3167,8 @@ class H3:
                             if not (0 <= cy < glyphs.shape[0] and 0 <= cx < glyphs.shape[1]):
                                 break
                             c = A.cmap_at(glyphs, cx, cy)
+                            if self.rev >= 46 and self.is_boulder(obs, cx, cy):
+                                break  # fable-g113: a boulder in the line takes the zap
                             if c in (37, 38):
                                 acts[f"zap_{l}_{d}"] = (
                                     f"zap {l} - {t} {d} at the raised drawbridge " + (
@@ -3418,6 +3445,144 @@ class H3:
                         "deaths came from arriving early. Do not go deeper yet: fight on this level and the ones "
                         "above until you gain levels (each one adds max HP)")
         return ""
+
+    def stuck_dir(self, depth, bx, by, d):
+        """Is the square (a boulder that would not move, or solid rock) closed to a step or push in direction d?
+        Rev 46 (fable-g113 spent 1,180 moves at the Castle moat with its one boulder flagged for good): a boulder
+        is closed only in the direction that failed, and only for STUCK_MOVES moves."""
+        k = (depth, bx, by)
+        if k not in self.blocked:
+            return False
+        if self.rev < 46 or k not in self.stuck:
+            return True
+        return d in self.stuck[k] or "?" in self.stuck[k]
+
+    def prune_stuck(self, obs):
+        """Rev 46: forget a stuck boulder when it is gone from its square or its failed pushes are old."""
+        depth, step = int(obs["blstats"][12]), self.tracker.step
+        for k in [k for k in self.blocked if k[0] == depth]:
+            if k not in self.stuck:
+                if not self.is_boulder(obs, k[1], k[2]):
+                    continue  # solid rock with an item drawn in it: stays closed
+                self.stuck[k] = {"?": step}  # recorded before rev 46: direction unknown
+            rec = self.stuck[k]
+            for d in [d for d, at in rec.items() if step - at >= STUCK_MOVES]:
+                del rec[d]
+            if not rec or not self.is_boulder(obs, k[1], k[2]):
+                self.stuck.pop(k, None)
+                self.blocked.discard(k)
+
+    def drawbridge_near(self, obs):
+        """Rev 46: are you where the game answers a tune with clicks - within one square of a raised drawbridge's
+        portcullis or of the moat square it spans?"""
+        bl, glyphs = obs["blstats"], obs["glyphs"]
+        x, y = int(bl[0]), int(bl[1])
+        H, W = glyphs.shape
+        for py in range(max(0, y - 2), min(H, y + 3)):
+            for px in range(max(0, x - 2), min(W, x + 3)):
+                c = A.cmap_at(glyphs, px, py)
+                if c not in (37, 38):
+                    continue
+                if max(abs(px - x), abs(py - y)) <= 1:
+                    return True
+                sides = [(px - 1, py), (px + 1, py)] if c == 37 else [(px, py - 1), (px, py + 1)]
+                wet = [(sx, sy) for sx, sy in sides if 0 <= sx < W and 0 <= sy < H and re.search(
+                    r"water|moat|lava|ice", _txt(obs["screen_descriptions"][sy, sx]))]
+                if any(max(abs(sx - x), abs(sy - y)) <= 1 for sx, sy in (wet or sides)):
+                    return True
+        return False
+
+    def rev46_actions(self, obs, acts, inv, hostile):
+        """Rev 46: the drawbridge passtune, worked out by the harness (a game of Mastermind: 5 notes of A-G)."""
+        if not self.castle_here(obs):
+            return acts
+        glyphs = obs["glyphs"]
+        cm = glyphs - nh.GLYPH_CMAP_OFF
+        if not ((cm == 37) | (cm == 38)).any() or not self.drawbridge_near(obs):
+            return acts
+        depth = int(obs["blstats"][12])
+        for l, oc, t in inv:
+            if oc == nh.TOOL_CLASS and re.search(r"\b(flute|horn|harp|bugle)\b", t) \
+                    and not re.search(r"horn of plenty|unicorn horn", t):
+                hist = self.tune_hist.get(depth, [])
+                acts[f"play_passtune_{l}"] = (
+                    f"play the drawbridge passtune on {l} - {t}" + (
+                        f" (it is {self.passtune}): the bridge comes down" if self.passtune else
+                        f": try {len(hist) + 1} at working it out; the harness picks the 5 notes from the clicks so "
+                        f"far ({len(self.tune_left(hist))} tunes still possible) - one move, repeat until the "
+                        "bridge comes down. Playing notes this way does not rouse the soldiers"))
+                break
+        return acts
+
+    @staticmethod
+    def tune_clicks(guess, tune):
+        """(gears, tumblers) exactly as NetHack 3.6 counts them (music.c)."""
+        gears = tumblers = 0
+        matched = [False] * 5
+        for i in range(5):
+            if guess[i] == tune[i]:
+                gears += 1
+                matched[i] = True
+            else:
+                for j in range(5):
+                    if not matched[j] and guess[i] == tune[j] and guess[j] != tune[j]:
+                        tumblers += 1
+                        matched[j] = True
+                        break
+        return gears, tumblers
+
+    def tune_left(self, hist):
+        import itertools
+        return [t for t in ("".join(c) for c in itertools.product("ABCDEFG", repeat=5))
+                if all(self.tune_clicks(g, t) == (ge, tu) for g, ge, tu in hist)]
+
+    def play_passtune(self, letter):
+        game = self.game
+        depth = int(game.obs["blstats"][12])
+        hist = self.tune_hist.setdefault(depth, [])
+        left = self.tune_left(hist)
+        if not left:  # the clicks contradict each other (one was missed): start again
+            hist.clear()
+            left = self.tune_left(hist)
+        guess = self.passtune or max(left, key=lambda t: (len(set(t)), [-ord(c) for c in t]))
+        game.press("a")
+        played = False
+        for _ in range(6):
+            top = A.screen_text(game.obs).splitlines()[0]
+            if top.startswith("What do you want to"):
+                game.press(letter)
+            elif top.startswith("Improvise?"):
+                game.press("n")
+            elif top.startswith("Play the passtune"):
+                game.press("y")
+                played = True
+                break
+            elif top.startswith("What tune are you playing"):
+                for ch in guess:
+                    game.press(ch)
+                game.press("\r")
+                played = True
+                break
+            else:
+                break
+        ok, msgs = self.settle()
+        text = " | ".join(msgs[-3:])
+        if not played:
+            return ("(no tune was played: the game did not ask for one - you can't pick notes while stunned, "
+                    "confused or hallucinating, and not every horn is an instrument) " + text).strip()
+        cm = game.obs["glyphs"] - nh.GLYPH_CMAP_OFF
+        if any(re.search(r"drawbridge (?:coming|going) down", t) for t in msgs) or ((cm == 35) | (cm == 36)).any():
+            self.passtune = guess
+            return f"(played {guess}: THE DRAWBRIDGE IS DOWN - that is the passtune) " + text
+        joined = " ".join(msgs)
+        g = re.search(r"(\d+) gears? turn", joined)
+        t = re.search(r"(\d+) tumblers? click", joined)
+        ge, tu = int(g.group(1)) if g else 0, int(t.group(1)) if t else 0
+        if self.passtune:
+            return f"(played {guess}; the bridge did not come down) " + text
+        hist.append((guess, ge, tu))
+        return (f"(played {guess}: {ge} notes right and in place, {tu} right but out of place; "
+                f"{len(self.tune_left(hist))} tunes still possible - play_passtune again) " + text).strip()
 
     def rev45_actions(self, obs, acts, inv, hostile):
         """Rev 45: a character that would be under strength one level down is not offered the stairs down while
@@ -3816,6 +3981,8 @@ class H3:
                         if not (0 <= cy < glyphs.shape[0] and 0 <= cx < glyphs.shape[1]):
                             break
                         c = A.cmap_at(glyphs, cx, cy)
+                        if self.rev >= 46 and self.is_boulder(obs, cx, cy):
+                            break
                         if c in (37, 38):
                             acts[f"cast_{tok}_{d}"] = what + f" {d} at the raised drawbridge: " + (
                                 "it LOWERS the bridge" if name == "knock" else "it DESTROYS the bridge")
@@ -3924,10 +4091,15 @@ class H3:
             bx, by = x + dx, y + dy
             if not (0 <= by < glyphs.shape[0] and 0 <= bx < glyphs.shape[1]) or not self.is_boulder(obs, bx, by):
                 continue
-            stuck = (depth, bx, by) in self.blocked
+            stuck = self.stuck_dir(depth, bx, by, d)
             if not stuck and f"move_{d}" in acts:
                 acts[f"push_{d}"] = (f"push the boulder {d} and keep pushing along that line (up to 20 squares) until "
                                      "it sticks or something happens")
+                tried = self.stuck.get((depth, bx, by)) if self.rev >= 46 else None
+                if tried:
+                    acts[f"push_{d}"] += (" (it would not move when pushed " + ", ".join(
+                        f"{k} {self.tracker.step - v} moves ago" for k, v in sorted(tried.items()) if k != "?")
+                        + ": whatever was behind it may have gone)" if any(k != "?" for k in tried) else "")
             for l, t in breakers[:2]:
                 if f"zap_{l}_{d}" not in acts:
                     acts[f"zap_{l}_{d}"] = (f"zap {l} - {t} at the boulder {d}: " + (
@@ -4334,6 +4506,9 @@ class H3:
             return self.wait_long(), None
         if action == "pull_free" and self.rev >= 23:
             return self.pull_free(), None
+        m = re.fullmatch(r"play_passtune_(\w)", action)
+        if m and self.rev >= 46:
+            return self.play_passtune(m.group(1)), None
         m = re.fullmatch(r"push_(north|south|east|west|northeast|northwest|southeast|southwest)", action)
         if m and self.rev >= 23:
             return self.push(m.group(1)), None
@@ -6051,6 +6226,9 @@ class H3:
             if any("boulder" in t and re.search(r"in vain|won't roll|Perhaps that's why|You try to move", t)
                    for t in m):
                 self.blocked.add((depth, nx, ny))
+                if self.rev >= 46:
+                    dn = next((k for k, (ddx, ddy, _) in A.DIRS.items() if (ddx, ddy) == (nx - x, ny - y)), "?")
+                    self.stuck.setdefault((depth, nx, ny), {})[dn] = self.tracker.step
                 if (nx, ny) in goals:
                     return "(a boulder there won't move)", msgs
                 continue

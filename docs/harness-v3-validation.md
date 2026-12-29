@@ -1205,3 +1205,15 @@ itself has not been checked in play.
 - Not tested: play with the new rule (whether a player explores and levels up, or finds another way down), the
   Hungry exception, and the notes on `dig_down`.
 
+## Revision 46
+
+- Tune solver against 60 random tunes, using the same counting rule: mean 5.7 tries, worst 8.
+- opus-g104 replayed to move 1196 (beside the Castle drawbridge with a bugle), switched to revision 46 at move
+  1190, frozen clock, then `play_passtune_W` repeatedly: the game answered each tune with clicks, the candidates
+  went 16807, 2910, 576, 48, 6, 1, and the sixth tune (BGECE) gave "You see a drawbridge coming down!".
+- fable-g113 switched to revision 46 at move 3995 and replayed to move 4100: `push_north` is offered at move 4027
+  and `push_southeast` at move 4049, where revision 43 offered only zap-to-shatter. No divergence before move
+  4081, where a walk the old game made is no longer the same (expected once the views differ).
+- Not tested: a push that fails under revision 46 and returns after 40 moves; the passtune with a flute, horn or
+  harp; a character that is deaf, stunned or confused; whether a player now gets into the Castle.
+

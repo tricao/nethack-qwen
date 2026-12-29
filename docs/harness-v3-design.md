@@ -1,6 +1,6 @@
 # Harness v3: action design
 
-Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 45, behind
+Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 46, behind
 `--harness 3` on `agent.py` and `play_cli.py`. Sections 3-9 describe the harness as built; section 12 lists the
 changes made during review, and section 13 how the build differs from the reviewed design and what is not built yet.
 
@@ -366,7 +366,7 @@ pets beyond swapping places. These can come later if games reach them.
 
 ## 13. Implementation status
 
-`harness3.py`, revision 45 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
+`harness3.py`, revision 46 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
 behind its revision, so older games replay exactly as they were played.
 
 | Revision | Change |
@@ -572,3 +572,26 @@ same way. The revision 39 line started at Dlvl 10, after they were already too d
 - Main dungeon only, and not while polymorphed.
 - Not covered: a level that is fully explored. The stairs come back there, with the note, since waiting on an empty
   level gains nothing.
+
+## Revision 46: the Castle moat (stuck boulders expire, the drawbridge passtune)
+
+From fable-g113, which stood outside the Castle moat for about 1,180 moves and never got in.
+
+- A boulder that would not move is now closed only in the direction that failed, and only for 40 moves
+  (`STUCK_MOVES`). Before, the square was closed for good from every side, so a boulder a monster had blocked once
+  could never be pushed again, and a fresh boulder pushed onto that square inherited the flag. The record is also
+  dropped as soon as the square no longer holds a boulder. `push_<direction>` says when and which way it failed.
+- Squares closed because an item is drawn inside solid rock stay closed, as before.
+- A game switched to this revision keeps its old stuck boulders closed for 40 more moves, since their direction
+  was never recorded.
+- `play_passtune_<letter>`: with a flute, horn, harp or bugle, at the Castle, within one square of the raised
+  drawbridge's portcullis or of the moat square it spans. Each call plays one 5-note tune and costs one move. The
+  harness keeps the gear and tumbler counts and plays a tune consistent with all of them (NetHack's own counting
+  rule, from music.c), so the player does not solve the puzzle. Once the bridge is down the action goes away, as
+  the same tune would raise it again.
+- The plain `apply_<letter>` still improvises, which is what rouses the garrison with a bugle; its warning stays.
+- The Castle text names both routes: the passtune, and a boulder in the moat square in front of the bridge
+  followed by striking or force bolt.
+- `zap_`/`cast_` "at the raised drawbridge" is no longer offered when a boulder stands in that line.
+- Not covered: stairs still give no warning of a monster left waiting on the level they lead to.
+
