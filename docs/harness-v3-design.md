@@ -1,6 +1,6 @@
 # Harness v3: action design
 
-Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 46, behind
+Status: approved by the owner (decisions in section 10) and implemented in `harness3.py`, revision 47, behind
 `--harness 3` on `agent.py` and `play_cli.py`. Sections 3-9 describe the harness as built; section 12 lists the
 changes made during review, and section 13 how the build differs from the reviewed design and what is not built yet.
 
@@ -366,7 +366,7 @@ pets beyond swapping places. These can come later if games reach them.
 
 ## 13. Implementation status
 
-`harness3.py`, revision 46 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
+`harness3.py`, revision 47 (`HARNESS3_REV`). Each game saves the revision it was played with, and every change is
 behind its revision, so older games replay exactly as they were played.
 
 | Revision | Change |
@@ -595,3 +595,19 @@ From fable-g113, which stood outside the Castle moat for about 1,180 moves and n
 - `zap_`/`cast_` "at the raised drawbridge" is no longer offered when a boulder stands in that line.
 - Not covered: stairs still give no warning of a monster left waiting on the level they lead to.
 
+
+## Revision 47: the endgame in Gehennom
+
+From fable-g147, which dug to Dlvl 48 (the bottom of Gehennom) by move 3,280 and then held an Elbereth square there
+for about 4,300 moves, judging that nothing more could be done without the invocation items.
+
+- In Gehennom the view carries an ENDGAME line: which of the Bell of Opening, the Candelabrum and the Book of the
+  Dead the pack still lacks (unidentified, they show as a silver bell and a papyrus spellbook), and where each one
+  is: the Quest portal on Dlvl 11-16 (with the character's XL against the leader's 14), Vlad's Tower stairs about
+  8-12 levels below the top of Gehennom (worked out from the Valley's depth), and the Wizard's Tower above the
+  bottom. With all three it gives the invocation steps instead.
+- A NO PROGRESS line follows once the character has spent 150 moves (`STALL_MOVES`) on one Gehennom level while
+  items are missing. It counts from arrival, or from the switch for a game moved onto this revision.
+- No action is added or withheld; the lines are advice only.
+- The leg prompt's Gehennom paragraph now says the vibrating square is on the bottom level (it said the level
+  above), and that holding a square in Gehennom is not progress.

@@ -24,7 +24,7 @@ import agent as A
 from monster_info import _find, danger_of
 
 # Revision of harness v3's behaviour, saved with each game so old games replay exactly as they were played.
-HARNESS3_REV = 46  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
+HARNESS3_REV = 47  # 2: flee stops when hit; Weak or worse with prayer safe offers only pray/eat
 #                   3: own step-by-step walking and exploring, locked/stuck doors, items under monsters and statues,
 #                      prompt fixes (horn, detection map, interrupted eating), Excalibur only with prayer available
 #                   4: a walk also checks the interrupts on the step that arrives (rev 3 skipped them, so explore_auto
@@ -713,6 +713,7 @@ class H3:
         self.stuck = {}          # rev 46: (depth, x, y) of such a boulder -> {direction of the push: move number}
         self.tune_hist = {}      # rev 46: depth -> [(tune played, gears, tumblers)] at the drawbridge
         self.passtune = None     # rev 46: the tune that worked
+        self.level_since = None  # rev 47: (depth, move number) on arriving on this level
         self.bad = {}            # (depth, x, y) -> step an exploration target could not be reached
         self.obj_mem = {}        # (depth, x, y) -> last item seen there (a monster may stand on it now)
         self.wand_hints = {}     # rev 16: wand name -> what its engrave-test showed
@@ -1668,6 +1669,8 @@ class H3:
                     lines.append(gang)
                 if crowd:
                     lines.append(crowd)
+            if self.rev >= 47 and int(bl[23]) == 1:
+                lines.extend(self.endgame_lines(obs, depth, int(bl[18])))
             if self.rev >= 39 and not self.poly and int(bl[23]) == 0:
                 weak = self.under_strength(depth, int(bl[11]), int(bl[18]), int(bl[16]))
                 if weak:
@@ -3419,6 +3422,46 @@ class H3:
             if text and not re.search(need, have):
                 return text
         return "2 blessed scrolls of charging"
+
+    STALL_MOVES = 150
+
+    def endgame_lines(self, obs, depth, xl):
+        """Rev 47: in Gehennom, name the invocation items still missing and where each one is, and warn when the
+        character has stayed on one level a long time. fable-g147 dug to Dlvl 48 (the bottom) by move 3,280 and then
+        held an Elbereth square for about 4,300 moves, judging that nothing more could be done without the items."""
+        step = self.tracker.step
+        if not self.level_since or self.level_since[0] != depth:
+            self.level_since = (depth, step)
+        names = " ".join(t.lower() for _, _, t in self.inventory_items(obs))
+        have = {"bell": bool(re.search(r"\bsilver bell\b|bell of opening", names)),
+                "candelabrum": "candelabrum" in names,
+                "book": bool(re.search(r"papyrus spellbook|book of the dead", names))}
+        gehennom = [d for d, b in self.tracker.level_branch.items() if b == 1]
+        top = min(gehennom) if gehennom else depth
+        where = {
+            "bell": "the BELL OF OPENING (silver bell) from Lord Surtur at the end of your QUEST: back UP to the "
+                    "magic portal on Dlvl 11-16; the leader admits you at XL 14 or more" + (
+                        f" (you are XL {xl}: you qualify)" if xl >= 14 else f" (you are XL {xl}: not yet)"),
+            "candelabrum": f"the CANDELABRUM from Vlad the Impaler: a second UP staircase on a Gehennom level about "
+                           f"Dlvl {top + 8}-{top + 12} leads to Vlad's Tower; bring 7 candles",
+            "book": "the BOOK OF THE DEAD (papyrus spellbook) from the Wizard of Yendor: his tower fills the middle of "
+                    "three Gehennom levels above the bottom, entered by a magic portal on the 'fake tower' level "
+                    "below them"}
+        missing = [k for k in ("bell", "candelabrum", "book") if not have[k]]
+        out = []
+        if missing:
+            out.append("ENDGAME: nothing lies below the bottom level of Gehennom until you perform the invocation, "
+                       "which needs all three items. Still missing: " + "; ".join(where[k] for k in missing) + ".")
+        else:
+            out.append("ENDGAME: you carry the Bell, the Candelabrum and the Book: on the very bottom level find the "
+                       "VIBRATING SQUARE ('strange vibration under your feet'), stand on it, light the candelabrum "
+                       "(7 candles attached), apply the Bell, then read the Book.")
+        stay = step - self.level_since[1]
+        if missing and stay >= self.STALL_MOVES:
+            out.append(f"NO PROGRESS: you have been on Dlvl {depth} for {stay} moves. Waiting gains nothing - "
+                       "monsters keep coming and the game never ends that way. Head for the nearest missing item "
+                       "(find this level's UP stairs) instead of holding a square.")
+        return out
 
     def under_strength(self, depth, hpmax, xl, ac):
         """Rev 39: a line for a character well below what expert human Valkyries have at this depth (medians from

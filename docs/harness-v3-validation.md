@@ -1217,3 +1217,12 @@ itself has not been checked in play.
 - Not tested: a push that fails under revision 46 and returns after 40 moves; the passtune with a flute, horn or
   harp; a character that is deaf, stunned or confused; whether a player now gets into the Castle.
 
+
+## Revision 47
+
+- fable-g147 switched to revision 47 at move 3290 (Dlvl 48, XL 15, none of the three items) and replayed to move
+  3460, frozen clock: the ENDGAME line lists all three items, with Vlad's Tower stairs at about Dlvl 34-38 from
+  the Valley on Dlvl 26; the NO PROGRESS line appears from move 3445 ("154 moves"). No divergence, as expected,
+  since nothing offered changed.
+- Not tested: the line with one or more items carried, the invocation text, and whether a player now leaves to
+  fetch the items.
